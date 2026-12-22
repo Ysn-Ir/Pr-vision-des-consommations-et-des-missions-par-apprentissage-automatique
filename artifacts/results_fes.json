@@ -1,7 +1,7 @@
 {
   "city": "fes",
   "statut": "Transposition méthodologique & Transfer Learning (ENSA Fès)",
-  "selected_on_validation": "Régression linéaire",
+  "selected_on_validation": "Réseau de Neurones (MLP Résiduel)",
   "val_scores": {
     "Régression linéaire": {
       "MAE": 1528.2151405614936,
@@ -10,10 +10,10 @@
       "biais": -135.28845814211445
     },
     "Forêt aléatoire": {
-      "MAE": 2954.429772950997,
+      "MAE": 2954.4297729509963,
       "RMSE": 4292.192721982919,
       "MAPE_%": 3.4206670844703795,
-      "biais": 642.4306385563742
+      "biais": 642.4306385563746
     },
     "XGBoost": {
       "MAE": 2478.3826416850256,
@@ -26,6 +26,30 @@
       "RMSE": 3796.8169442855938,
       "MAPE_%": 3.382773495033789,
       "biais": 263.15972742670147
+    },
+    "HistGradientBoosting (Résiduel)": {
+      "MAE": 2993.764333608505,
+      "RMSE": 4089.9789834664384,
+      "MAPE_%": 3.5950800707631174,
+      "biais": 338.11419558950325
+    },
+    "Réseau de Neurones (MLP Résiduel)": {
+      "MAE": 1304.4984097701345,
+      "RMSE": 1647.8064207179564,
+      "MAPE_%": 1.6490304027389282,
+      "biais": -255.84466827383167
+    },
+    "Deep GRU-Attention (PyTorch)": {
+      "MAE": 2325.513402020997,
+      "RMSE": 3011.0381298037605,
+      "MAPE_%": 2.885961558898608,
+      "biais": 253.35414272469183
+    },
+    "Ensemble SOTA (Hybride)": {
+      "MAE": 1850.8214909417964,
+      "RMSE": 2409.8064640008247,
+      "MAPE_%": 2.290610579124631,
+      "biais": 92.69898786499446
     }
   },
   "test_metrics": {
@@ -43,9 +67,9 @@
       "MAE": 1495.7710523253925,
       "RMSE": 1943.9834469137998,
       "MAPE_%": 2.045804908013321,
-      "biais": 1.4294796407968653,
-      "entraînement_s": 0.035,
-      "prédiction_s": 0.008,
+      "biais": 1.429479640796915,
+      "entraînement_s": 0.025,
+      "prédiction_s": 0.007,
       "gain_RMSE_%": 70.55,
       "gain_MAE_%": 69.36
     },
@@ -53,9 +77,9 @@
       "MAE": 2731.506977280227,
       "RMSE": 3713.607681000817,
       "MAPE_%": 3.531529656910322,
-      "biais": 37.62940055656108,
-      "entraînement_s": 0.98,
-      "prédiction_s": 0.056,
+      "biais": 37.62940055656167,
+      "entraînement_s": 0.962,
+      "prédiction_s": 0.061,
       "gain_RMSE_%": 43.75,
       "gain_MAE_%": 44.05
     },
@@ -64,8 +88,8 @@
       "RMSE": 3014.908770475016,
       "MAPE_%": 3.0251102751005012,
       "biais": -79.3315868740282,
-      "entraînement_s": 0.275,
-      "prédiction_s": 0.005,
+      "entraînement_s": 0.234,
+      "prédiction_s": 0.006,
       "gain_RMSE_%": 54.33,
       "gain_MAE_%": 52.31
     },
@@ -74,10 +98,50 @@
       "RMSE": 3703.0700093811656,
       "MAPE_%": 3.6483536081636903,
       "biais": 389.42485808281697,
-      "entraînement_s": 0.247,
-      "prédiction_s": 0.005,
+      "entraînement_s": 0.23,
+      "prédiction_s": 0.006,
       "gain_RMSE_%": 43.91,
       "gain_MAE_%": 44.26
+    },
+    "HistGradientBoosting (Résiduel)": {
+      "MAE": 2893.914583385658,
+      "RMSE": 3907.9737946771897,
+      "MAPE_%": 3.8874341698274173,
+      "biais": 273.02932550792633,
+      "entraînement_s": 0.699,
+      "prédiction_s": 0.02,
+      "gain_RMSE_%": 40.8,
+      "gain_MAE_%": 40.73
+    },
+    "Réseau de Neurones (MLP Résiduel)": {
+      "MAE": 1336.88126940805,
+      "RMSE": 1721.3488494828425,
+      "MAPE_%": 1.792107258041753,
+      "biais": -41.05605341793005,
+      "entraînement_s": 5.112,
+      "prédiction_s": 0.007,
+      "gain_RMSE_%": 73.92,
+      "gain_MAE_%": 72.62
+    },
+    "Deep GRU-Attention (PyTorch)": {
+      "MAE": 2187.3472043868924,
+      "RMSE": 2826.3630514390193,
+      "MAPE_%": 2.8989346473272457,
+      "biais": -48.14048314471315,
+      "entraînement_s": 33.532,
+      "prédiction_s": 0.016,
+      "gain_RMSE_%": 57.19,
+      "gain_MAE_%": 55.2
+    },
+    "Ensemble SOTA (Hybride)": {
+      "MAE": 1804.400882011888,
+      "RMSE": 2386.1836361716764,
+      "MAPE_%": 2.414112927063748,
+      "biais": 114.937425333783,
+      "entraînement_s": 47.847,
+      "prédiction_s": 0.056,
+      "gain_RMSE_%": 63.85,
+      "gain_MAE_%": 63.04
     }
   }
 }

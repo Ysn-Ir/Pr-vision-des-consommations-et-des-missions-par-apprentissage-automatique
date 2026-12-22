@@ -1,13 +1,13 @@
 {
   "city": "marrakech",
   "target": "load_kw",
-  "selected_on_validation": "Régression linéaire",
+  "selected_on_validation": "Ensemble SOTA (Hybride)",
   "val_scores": {
-    "Régression linéaire": {
-      "MAE": 125.90661817480009,
-      "RMSE": 148.51610932903597,
-      "MAPE_%": 8.278339872617872,
-      "biais": -58.04385464343882
+    "Régression linéaire (Ridge)": {
+      "MAE": 125.78669978131288,
+      "RMSE": 148.21711518728682,
+      "MAPE_%": 8.259939838318772,
+      "biais": -58.08145161259946
     },
     "Forêt aléatoire": {
       "MAE": 126.87224729828193,
@@ -16,16 +16,40 @@
       "biais": -47.46196714191544
     },
     "XGBoost": {
-      "MAE": 123.2852248728601,
-      "RMSE": 153.73701013450705,
-      "MAPE_%": 8.118715337969187,
-      "biais": -49.67549291725367
+      "MAE": 125.95986467371873,
+      "RMSE": 154.87090272109663,
+      "MAPE_%": 8.267086369036099,
+      "biais": -55.08516984949998
     },
     "XGBoost sur écart à la veille": {
-      "MAE": 119.33906506645224,
-      "RMSE": 150.72276714886738,
-      "MAPE_%": 7.932480869132365,
-      "biais": -30.357816445676843
+      "MAE": 121.14621437542507,
+      "RMSE": 153.50352501827024,
+      "MAPE_%": 8.00551683032612,
+      "biais": -35.868727842091374
+    },
+    "HistGradientBoosting (Résiduel)": {
+      "MAE": 119.93882584328671,
+      "RMSE": 151.50817358746315,
+      "MAPE_%": 7.956208381124245,
+      "biais": -32.44652630385766
+    },
+    "Réseau de Neurones (MLP Résiduel)": {
+      "MAE": 124.3748500260581,
+      "RMSE": 152.01584727486522,
+      "MAPE_%": 8.11998850321875,
+      "biais": -69.55513316897594
+    },
+    "Deep GRU-Attention (PyTorch)": {
+      "MAE": 128.8872344255959,
+      "RMSE": 167.3898579509286,
+      "MAPE_%": 8.539801886597711,
+      "biais": -39.65125674997263
+    },
+    "Ensemble SOTA (Hybride)": {
+      "MAE": 118.31578651143569,
+      "RMSE": 144.24701046922414,
+      "MAPE_%": 7.775311335782872,
+      "biais": -53.07429445370236
     }
   },
   "test_metrics": {
@@ -39,45 +63,85 @@
       "gain_RMSE_%": 0.0,
       "gain_MAE_%": 0.0
     },
-    "Régression linéaire": {
-      "MAE": 115.60263218411912,
-      "RMSE": 142.21639519376302,
-      "MAPE_%": 9.155432262030327,
-      "biais": -42.82487388817181,
-      "entraînement_s": 0.026,
-      "prédiction_s": 0.008,
-      "gain_RMSE_%": 20.04,
-      "gain_MAE_%": 11.88
+    "Régression linéaire (Ridge)": {
+      "MAE": 115.2769710935591,
+      "RMSE": 141.6394312216807,
+      "MAPE_%": 9.11643047315582,
+      "biais": -44.244274111215006,
+      "entraînement_s": 0.019,
+      "prédiction_s": 0.007,
+      "gain_RMSE_%": 20.37,
+      "gain_MAE_%": 12.13
     },
     "Forêt aléatoire": {
-      "MAE": 121.8602694465895,
-      "RMSE": 152.40481938068507,
-      "MAPE_%": 9.698199165185201,
-      "biais": -34.060310318886074,
-      "entraînement_s": 0.839,
-      "prédiction_s": 0.057,
-      "gain_RMSE_%": 14.31,
-      "gain_MAE_%": 7.11
+      "MAE": 121.79847563426526,
+      "RMSE": 152.3759972729488,
+      "MAPE_%": 9.69341372405904,
+      "biais": -34.14284486635043,
+      "entraînement_s": 0.879,
+      "prédiction_s": 0.072,
+      "gain_RMSE_%": 14.33,
+      "gain_MAE_%": 7.16
     },
     "XGBoost": {
-      "MAE": 124.99580858755803,
-      "RMSE": 151.53210455076888,
-      "MAPE_%": 9.807932544995886,
-      "biais": -53.53589659612536,
-      "entraînement_s": 0.188,
-      "prédiction_s": 0.006,
-      "gain_RMSE_%": 14.8,
-      "gain_MAE_%": 4.72
+      "MAE": 118.53132898450474,
+      "RMSE": 145.7819420512629,
+      "MAPE_%": 9.386284550255782,
+      "biais": -43.118770101796024,
+      "entraînement_s": 0.149,
+      "prédiction_s": 0.005,
+      "gain_RMSE_%": 18.04,
+      "gain_MAE_%": 9.65
     },
     "XGBoost sur écart à la veille": {
-      "MAE": 119.76516828690498,
-      "RMSE": 152.79197454001698,
-      "MAPE_%": 9.599637404107735,
-      "biais": -34.139949221694884,
-      "entraînement_s": 0.178,
+      "MAE": 119.01708684975938,
+      "RMSE": 156.29736340489686,
+      "MAPE_%": 9.670631069573993,
+      "biais": -22.957559641180694,
+      "entraînement_s": 0.13,
       "prédiction_s": 0.005,
-      "gain_RMSE_%": 14.1,
-      "gain_MAE_%": 8.71
+      "gain_RMSE_%": 12.13,
+      "gain_MAE_%": 9.28
+    },
+    "HistGradientBoosting (Résiduel)": {
+      "MAE": 119.48879847866442,
+      "RMSE": 154.03773661447627,
+      "MAPE_%": 9.616283666844792,
+      "biais": -31.32496742789698,
+      "entraînement_s": 0.337,
+      "prédiction_s": 0.016,
+      "gain_RMSE_%": 13.4,
+      "gain_MAE_%": 8.92
+    },
+    "Réseau de Neurones (MLP Résiduel)": {
+      "MAE": 143.86017754090156,
+      "RMSE": 180.03237997776282,
+      "MAPE_%": 11.051683322583921,
+      "biais": -78.07543277052024,
+      "entraînement_s": 3.876,
+      "prédiction_s": 0.006,
+      "gain_RMSE_%": -1.22,
+      "gain_MAE_%": -9.66
+    },
+    "Deep GRU-Attention (PyTorch)": {
+      "MAE": 124.14607060239943,
+      "RMSE": 154.72120081599633,
+      "MAPE_%": 9.606366854251066,
+      "biais": -69.77062837226127,
+      "entraînement_s": 27.607,
+      "prédiction_s": 0.012,
+      "gain_RMSE_%": 13.01,
+      "gain_MAE_%": 5.37
+    },
+    "Ensemble SOTA (Hybride)": {
+      "MAE": 120.58528703554258,
+      "RMSE": 147.01093896857913,
+      "MAPE_%": 9.463735010520836,
+      "biais": -51.23212866280566,
+      "entraînement_s": 31.582,
+      "prédiction_s": 0.052,
+      "gain_RMSE_%": 17.35,
+      "gain_MAE_%": 8.08
     }
   }
 }

@@ -1,15 +1,56 @@
 {
+  "city": "tetouan",
   "baseline": "Naïve 24 h",
-  "selected_on_validation": "XGBoost sur écart à la veille",
-  "best_rf": {
-    "max_depth": null,
-    "min_samples_leaf": 1,
-    "max_features": 1.0
-  },
-  "best_xgb": {
-    "max_depth": 5,
-    "learning_rate": 0.03,
-    "n_estimators": 300
+  "selected_on_validation": "HistGradientBoosting (Résiduel)",
+  "val_scores": {
+    "Régression linéaire (Ridge)": {
+      "MAE": 1773.048,
+      "RMSE": 2438.561,
+      "MAPE_%": 2.753,
+      "biais": 525.869
+    },
+    "Forêt aléatoire": {
+      "MAE": 1569.848,
+      "RMSE": 2366.892,
+      "MAPE_%": 2.427,
+      "biais": 409.045
+    },
+    "XGBoost": {
+      "MAE": 1546.936,
+      "RMSE": 2220.034,
+      "MAPE_%": 2.391,
+      "biais": 409.289
+    },
+    "XGBoost sur écart à la veille": {
+      "MAE": 1495.472,
+      "RMSE": 2240.436,
+      "MAPE_%": 2.303,
+      "biais": 519.966
+    },
+    "HistGradientBoosting (Résiduel)": {
+      "MAE": 1486.619,
+      "RMSE": 2307.147,
+      "MAPE_%": 2.282,
+      "biais": 509.17
+    },
+    "Réseau de Neurones (MLP Résiduel)": {
+      "MAE": 1939.65,
+      "RMSE": 2583.583,
+      "MAPE_%": 2.953,
+      "biais": 1090.732
+    },
+    "Deep GRU-Attention (PyTorch)": {
+      "MAE": 1657.837,
+      "RMSE": 2350.817,
+      "MAPE_%": 2.559,
+      "biais": 717.37
+    },
+    "Ensemble SOTA (Hybride)": {
+      "MAE": 1505.511,
+      "RMSE": 2186.43,
+      "MAPE_%": 2.317,
+      "biais": 672.622
+    }
   },
   "test_metrics": {
     "Référence (Naïve 24 h)": {
@@ -22,45 +63,85 @@
       "gain_RMSE_%": 0.0,
       "gain_MAE_%": 0.0
     },
-    "Régression linéaire": {
-      "MAE": 1558.344,
-      "RMSE": 2099.857,
-      "MAPE_%": 2.535,
-      "biais": 40.185,
-      "entraînement_s": 0.027,
+    "Régression linéaire (Ridge)": {
+      "MAE": 1581.362,
+      "RMSE": 2095.036,
+      "MAPE_%": 2.574,
+      "biais": 27.869,
+      "entraînement_s": 0.021,
       "prédiction_s": 0.007,
-      "gain_RMSE_%": 34.137,
-      "gain_MAE_%": 24.94
+      "gain_RMSE_%": 34.29,
+      "gain_MAE_%": 23.83
     },
     "Forêt aléatoire": {
-      "MAE": 1621.742,
-      "RMSE": 2342.031,
-      "MAPE_%": 2.562,
-      "biais": 356.963,
-      "entraînement_s": 3.315,
-      "prédiction_s": 0.103,
-      "gain_RMSE_%": 26.542,
-      "gain_MAE_%": 21.886
+      "MAE": 1613.719,
+      "RMSE": 2337.004,
+      "MAPE_%": 2.55,
+      "biais": 309.234,
+      "entraînement_s": 1.894,
+      "prédiction_s": 0.061,
+      "gain_RMSE_%": 26.7,
+      "gain_MAE_%": 22.27
     },
     "XGBoost": {
-      "MAE": 1502.61,
-      "RMSE": 2091.028,
-      "MAPE_%": 2.388,
-      "biais": 449.998,
-      "entraînement_s": 0.414,
-      "prédiction_s": 0.005,
-      "gain_RMSE_%": 34.414,
-      "gain_MAE_%": 27.624
+      "MAE": 1502.148,
+      "RMSE": 2082.661,
+      "MAPE_%": 2.39,
+      "biais": 198.155,
+      "entraînement_s": 0.279,
+      "prédiction_s": 0.006,
+      "gain_RMSE_%": 34.68,
+      "gain_MAE_%": 27.65
     },
     "XGBoost sur écart à la veille": {
-      "MAE": 1471.244,
-      "RMSE": 2037.391,
-      "MAPE_%": 2.335,
-      "biais": 674.851,
-      "entraînement_s": 0.351,
+      "MAE": 1293.031,
+      "RMSE": 1830.375,
+      "MAPE_%": 2.054,
+      "biais": 257.477,
+      "entraînement_s": 0.275,
       "prédiction_s": 0.006,
-      "gain_RMSE_%": 36.097,
-      "gain_MAE_%": 29.135
+      "gain_RMSE_%": 42.59,
+      "gain_MAE_%": 37.72
+    },
+    "HistGradientBoosting (Résiduel)": {
+      "MAE": 1303.834,
+      "RMSE": 1851.409,
+      "MAPE_%": 2.065,
+      "biais": 208.765,
+      "entraînement_s": 0.75,
+      "prédiction_s": 0.02,
+      "gain_RMSE_%": 41.93,
+      "gain_MAE_%": 37.2
+    },
+    "Réseau de Neurones (MLP Résiduel)": {
+      "MAE": 1551.353,
+      "RMSE": 2052.596,
+      "MAPE_%": 2.466,
+      "biais": 535.195,
+      "entraînement_s": 6.262,
+      "prédiction_s": 0.007,
+      "gain_RMSE_%": 35.62,
+      "gain_MAE_%": 25.28
+    },
+    "Deep GRU-Attention (PyTorch)": {
+      "MAE": 1418.985,
+      "RMSE": 1964.147,
+      "MAPE_%": 2.247,
+      "biais": 79.893,
+      "entraînement_s": 48.203,
+      "prédiction_s": 0.018,
+      "gain_RMSE_%": 38.39,
+      "gain_MAE_%": 31.65
+    },
+    "Ensemble SOTA (Hybride)": {
+      "MAE": 1292.167,
+      "RMSE": 1767.676,
+      "MAPE_%": 2.058,
+      "biais": 221.839,
+      "entraînement_s": 53.831,
+      "prédiction_s": 0.077,
+      "gain_RMSE_%": 44.56,
+      "gain_MAE_%": 37.76
     }
   },
   "factors_kgCO2_per_kWh": {
@@ -74,12 +155,6 @@
     "fin": "2017-12-30 23:50:00",
     "horodatages_dupliques": 0,
     "valeurs_manquantes": 0,
-    "pas_de_temps_observes": {
-      "0 days 00:10:00": 52415
-    },
-    "pas_manquants": 0,
-    "sequences_figees_>=6 (Zone 1)": 0,
-    "sequences_figees_>=6 (Zone 2)": 0,
-    "sequences_figees_>=6 (Zone 3)": 0
+    "pas_manquants": 0
   }
 }

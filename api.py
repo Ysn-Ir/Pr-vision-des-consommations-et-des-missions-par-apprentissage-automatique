@@ -16,12 +16,14 @@ import json
 import joblib
 import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Body
 from fastapi.responses import HTMLResponse
 
 import forecast_utils
 from forecast_utils import (
     ResidualModel,  # noqa: F401
+    SOTAEnsembleModel,  # noqa: F401
+    PyTorchTemporalAttentionRegressor,  # noqa: F401
     ZONE_SHARES,
     FACTORS_DEFAULT,
     compute_prediction_intervals,
@@ -30,6 +32,7 @@ from forecast_utils import (
     calculate_emissions_summary
 )
 import multi_city_utils
+import mlops_pipeline
 
 ROOT = Path(__file__).parent
 ART = ROOT / "artifacts"
@@ -41,6 +44,8 @@ CITY_CONFIG = {
     "tetouan": {
         "name": "Tétouan",
         "region": "Tanger-Tétouan-Al Hoceïma",
+        "source_type": "Données réelles mesurées (SCADA Amendis)",
+        "is_simulated": False,
         "unit": "kW",
         "energy_unit": "MWh",
         "target_col": "load_kw",
@@ -52,6 +57,8 @@ CITY_CONFIG = {
     "marrakech": {
         "name": "Marrakech",
         "region": "Marrakech-Safi",
+        "source_type": "Données réelles mesurées (Compteurs 22 kV)",
+        "is_simulated": False,
         "unit": "kW",
         "energy_unit": "MWh",
         "target_col": "load_kw",
@@ -63,6 +70,8 @@ CITY_CONFIG = {
     "laayoune": {
         "name": "Laâyoune",
         "region": "Laâyoune-Sakia El Hamra",
+        "source_type": "Données réelles mesurées (Départs 22 kV)",
+        "is_simulated": False,
         "unit": "A",
         "energy_unit": "kAh",
         "target_col": "current_A",
@@ -73,7 +82,9 @@ CITY_CONFIG = {
     },
     "fes": {
         "name": "Fès-Meknès",
-        "region": "Fès-Meknès (Transfer Learning ENSA)",
+        "region": "Fès-Meknès (Transposition ENSA Fès)",
+        "source_type": "Transposition simulée (météo réelle ERA5)",
+        "is_simulated": True,
         "unit": "kW",
         "energy_unit": "MWh",
         "target_col": "load_kw",
@@ -114,10 +125,16 @@ def health():
     for c_key, cfg in CITY_CONFIG.items():
         if c_key in DATASETS:
             df = DATASETS[c_key]
+            model_name = MODELS[c_key]["name"]
+            res_city = RESULTS.get(c_key, {}).get("test_metrics", {}).get(model_name, {})
             available_cities[c_key] = {
                 "nom": cfg["name"],
-                "modele": MODELS[c_key]["name"],
+                "modele": model_name,
                 "unite": cfg["unit"],
+                "source_type": cfg["source_type"],
+                "is_simulated": cfg["is_simulated"],
+                "rmse_test": round(float(res_city.get("RMSE", 0.0)), 2),
+                "gain_rmse_pct": round(float(res_city.get("gain_RMSE_%", 0.0)), 2),
                 "plage_dates": [str(df.index.min().date()), str(df.index.max().date())]
             }
     return {
@@ -161,12 +178,15 @@ def forecast(
     # 1. Prévision
     base_pred = model.predict(rows[features])
     
-    # 2. Simulation météo "what-if"
-    simulated_pred = simulate_weather_anomaly(rows, base_pred, delta_temp) if city_key != "laayoune" else base_pred
+    # 2. Simulation météo "what-if" adaptée à l'échelle du territoire
+    simulated_pred = simulate_weather_anomaly(rows, base_pred, delta_temp, city=city_key) if city_key != "laayoune" else base_pred
     
-    # 3. Intervalles d'incertitude (90%)
-    rmse_map = {"tetouan": 2037.4, "marrakech": 142.2, "laayoune": 26.9, "fes": 1944.0}
-    rmse_val = rmse_map.get(city_key, 2000.0)
+    # 3. Intervalles d'incertitude (90%) basés sur le RMSE réel du modèle retenu
+    model_name = model_bundle["name"]
+    city_test_metrics = RESULTS.get(city_key, {}).get("test_metrics", {}).get(model_name, {})
+    rmse_fallback = {"tetouan": 2037.4, "marrakech": 141.8, "laayoune": 26.7, "fes": 1944.0}
+    rmse_val = float(city_test_metrics.get("RMSE", rmse_fallback.get(city_key, 2000.0)))
+    gain_rmse_pct = float(city_test_metrics.get("gain_RMSE_%", 0.0))
     lower_90, upper_90 = compute_prediction_intervals(simulated_pred, rmse=rmse_val, confidence=0.90)
     
     # 4. Total journalier
@@ -188,10 +208,14 @@ def forecast(
     return {
         "ville": cfg["name"],
         "region": cfg["region"],
+        "source_type": cfg["source_type"],
+        "is_simulated": cfg["is_simulated"],
         "date": str(day.date()),
         "unite": cfg["unit"],
         "energy_unit": cfg["energy_unit"],
-        "modele": model_bundle["name"],
+        "modele": model_name,
+        "rmse_test": round(rmse_val, 2),
+        "gain_rmse_pct": round(gain_rmse_pct, 2),
         "heures": len(rows),
         "delta_temp_simulee_degC": delta_temp,
         "prevision": [round(float(p), 1) for p in simulated_pred],
@@ -207,11 +231,196 @@ def forecast(
     }
 
 
+CITY_COORDS = {
+    "tetouan": (35.5785, -5.3684),
+    "marrakech": (31.6295, -7.9811),
+    "laayoune": (27.1536, -13.2033),
+    "fes": (34.0333, -5.0000),
+}
+
+
+@app.get("/api/forecast-live")
+def forecast_live(
+    city: str = Query("tetouan"),
+    delta_temp: float = Query(0.0),
+    emission_factor: float = Query(None),
+):
+    """Prévision opérationnelle pour AUJOURD'HUI utilisant la météo temps réel Open-Meteo et le modèle SOTA."""
+    import httpx
+    from datetime import datetime
+
+    city_key = city.lower()
+    if city_key not in DATASETS:
+        raise HTTPException(400, f"Ville non reconnue : {city}")
+
+    cfg = CITY_CONFIG[city_key]
+    bundle = MODELS[city_key]
+    model = bundle["model"]
+    features = bundle["features"]
+    data = DATASETS[city_key]
+    lat, lon = CITY_COORDS[city_key]
+
+    today = pd.Timestamp(datetime.now().strftime("%Y-%m-%d"))
+    weather_source = "Open-Meteo Live Forecast"
+    try:
+        url = (
+            f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
+            "&hourly=temperature_2m,relative_humidity_2m,wind_speed_10m&forecast_days=1&timezone=Africa/Casablanca"
+        )
+        r = httpx.get(url, timeout=8)
+        r.raise_for_status()
+        h = r.json()["hourly"]
+        temps = np.array(h["temperature_2m"][:24], dtype=float)
+        hums = np.array(h["relative_humidity_2m"][:24], dtype=float)
+        winds = np.array(h["wind_speed_10m"][:24], dtype=float)
+    except Exception:
+        weather_source = "Profil climatique saisonnier (mode hors-ligne)"
+        same_month = data[data.index.month == today.month]
+        prof = same_month.groupby(same_month.index.hour).mean(numeric_only=True)
+        temps = prof["temp"].values[:24] if "temp" in prof else np.full(24, 18.0)
+        hums = prof["humidity"].values[:24] if "humidity" in prof else np.full(24, 65.0)
+        winds = prof["wind"].values[:24] if "wind" in prof else np.full(24, 3.0)
+
+    # Construire le profil de référence saisonnier (même mois et même type de jour semaine/week-end)
+    is_wknd = int(today.dayofweek in (5, 6))
+    cand = data[(data.index.month == today.month) & (data["is_weekend"] == is_wknd)]
+    if len(cand) < 24:
+        cand = data[data.index.month == today.month]
+    base_24 = cand.groupby(cand.index.hour).mean(numeric_only=True).reindex(range(24)).ffill().bfill()
+
+    rows = base_24.copy()
+    rows["hour"] = np.arange(24)
+    rows["dow"] = today.dayofweek
+    rows["is_weekend"] = is_wknd
+    rows["is_holiday"] = 0
+    rows["is_ramadan"] = 0
+    rows["temp"] = temps + delta_temp
+    rows["humidity"] = hums
+    rows["wind"] = winds
+    rows["hdd"] = np.maximum(0.0, 15.0 - rows["temp"])
+    rows["cdd"] = np.maximum(0.0, rows["temp"] - 18.0)
+    if "sin_hour" in rows.columns:
+        rows["sin_hour"] = np.sin(2 * np.pi * rows["hour"] / 24.0)
+        rows["cos_hour"] = np.cos(2 * np.pi * rows["hour"] / 24.0)
+    if "temp_lag_24" in rows.columns:
+        rows["temp_diff_24"] = rows["temp"] - rows["temp_lag_24"]
+        rows["temp_roll_24"] = rows["temp"].mean()
+
+    base_pred = model.predict(rows[features])
+    model_name = bundle["name"]
+    city_test_metrics = RESULTS.get(city_key, {}).get("test_metrics", {}).get(model_name, {})
+    rmse_val = float(city_test_metrics.get("RMSE", 1800.0))
+    gain_rmse_pct = float(city_test_metrics.get("gain_RMSE_%", 0.0))
+    lower_90, upper_90 = compute_prediction_intervals(base_pred, rmse=rmse_val, confidence=0.90)
+    total_day = float(base_pred.sum())
+
+    return {
+        "ville": cfg["name"],
+        "region": cfg["region"],
+        "date": str(today.date()),
+        "weather_source": weather_source,
+        "source_type": cfg["source_type"],
+        "is_simulated": cfg["is_simulated"],
+        "unite": cfg["unit"],
+        "energy_unit": cfg["energy_unit"],
+        "modele": model_name,
+        "rmse_test": round(rmse_val, 2),
+        "gain_rmse_pct": round(gain_rmse_pct, 2),
+        "delta_temp_simulee_degC": delta_temp,
+        "prevision": [round(float(p), 1) for p in base_pred],
+        "prevision_lower_90": [round(float(p), 1) for p in lower_90],
+        "prevision_upper_90": [round(float(p), 1) for p in upper_90],
+        "temperature_degC": [round(float(t), 1) for t in rows["temp"]],
+        "total_prevu": round(total_day, 1),
+        "emissions_estimees_tCO2": calculate_emissions_summary(total_day, emission_factor) if cfg["unit"] == "kW" else None,
+        "zones": decompose_zones(base_pred) if city_key == "tetouan" else None,
+    }
+
+
 @app.get("/api/overview")
 def overview(city: str = "tetouan"):
     """Métriques comparatives des modèles pour la ville sélectionnée."""
     city_key = city.lower()
     return RESULTS.get(city_key, RESULTS.get("tetouan", {}))
+
+
+@app.get("/api/monthly-stats")
+def monthly_stats(city: str = "tetouan"):
+    """Statistiques mensuelles et profil horaire semaine/week-end pour la ville."""
+    city_key = city.lower()
+    if city_key not in DATASETS:
+        raise HTTPException(400, f"Ville non reconnue : {city}")
+    cfg = CITY_CONFIG[city_key]
+    df = DATASETS[city_key].copy()
+    col = cfg["target_col"]
+
+    df["month"] = df.index.to_period("M").astype(str)
+    m_grp = df.groupby("month").agg(
+        mean_val=(col, "mean"),
+        max_val=(col, "max"),
+        min_val=(col, "min"),
+        mean_temp=("temp", "mean") if "temp" in df.columns else (col, "count")
+    ).reset_index()
+
+    weekday_prof = df[df["is_weekend"] == 0].groupby("hour")[col].mean()
+    weekend_prof = df[df["is_weekend"] == 1].groupby("hour")[col].mean()
+
+    return {
+        "ville": cfg["name"],
+        "unite": cfg["unit"],
+        "months": m_grp["month"].tolist(),
+        "monthly_mean": [round(float(v), 1) for v in m_grp["mean_val"]],
+        "monthly_max": [round(float(v), 1) for v in m_grp["max_val"]],
+        "monthly_min": [round(float(v), 1) for v in m_grp["min_val"]],
+        "monthly_temp": [round(float(v), 1) for v in m_grp["mean_temp"]] if "temp" in df.columns else [],
+        "hourly_weekday": [round(float(weekday_prof.get(h, 0.0)), 1) for h in range(24)],
+        "hourly_weekend": [round(float(weekend_prof.get(h, 0.0)), 1) for h in range(24)],
+    }
+
+
+@app.get("/api/feature-importance")
+def feature_importance(city: str = "tetouan"):
+    """Importance des variables explicatives du modèle retenu pour la ville."""
+    city_key = city.lower()
+    if city_key not in MODELS:
+        raise HTTPException(400, f"Modèle non trouvé pour : {city}")
+    bundle = MODELS[city_key]
+    model = bundle["model"]
+    features = bundle["features"]
+    base_model = getattr(model, "model", model)
+
+    importances = {}
+    if hasattr(base_model, "feature_importances_"):
+        for f, imp in zip(features, base_model.feature_importances_):
+            importances[f] = float(imp)
+    elif hasattr(base_model, "named_steps"):
+        # Pipeline (ColumnTransformer + Linear/Ridge)
+        reg = list(base_model.named_steps.values())[-1]
+        pre = base_model.named_steps.get("pre")
+        if hasattr(reg, "coef_") and pre is not None:
+            names = pre.get_feature_names_out()
+            coefs = np.abs(reg.coef_)
+            # Group one-hot hour/dow back into feature names
+            for n, c in zip(names, coefs):
+                clean = n.split("__")[-1]
+                base_feat = "hour" if clean.startswith("hour_") else ("dow" if clean.startswith("dow_") else clean)
+                importances[base_feat] = importances.get(base_feat, 0.0) + float(c)
+
+    if not importances:
+        from sklearn.inspection import permutation_importance
+        df_sample = DATASETS[city_key].tail(300)
+        target_col = CITY_CONFIG[city_key]["target_col"]
+        perm = permutation_importance(model, df_sample[features], df_sample[target_col], scoring="neg_root_mean_squared_error", n_repeats=3, random_state=42)
+        importances = {f: max(0.0, float(imp)) for f, imp in zip(features, perm.importances_mean)}
+
+    total = sum(importances.values()) or 1.0
+    sorted_items = sorted(importances.items(), key=lambda x: x[1], reverse=True)[:12]
+    return {
+        "ville": CITY_CONFIG[city_key]["name"],
+        "modele": bundle["name"],
+        "features": [k for k, _ in sorted_items],
+        "importance_pct": [round(v / total * 100.0, 2) for _, v in sorted_items],
+    }
 
 
 @app.get("/api/morocco-cities")
@@ -254,6 +463,51 @@ def presets(city: str = "tetouan"):
 
 
 # ==============================================================================
+# Endpoints MLOps (Détection de dérive, Ingestion & Réentraînement Continu)
+# ==============================================================================
+
+@app.get("/api/mlops/status")
+def mlops_status():
+    """État de dérive des données et historique des cycles Champion/Challenger."""
+    drift_summary = {}
+    for c_key, cfg in CITY_CONFIG.items():
+        if c_key in DATASETS:
+            drift_summary[c_key] = mlops_pipeline.compute_drift_report(DATASETS[c_key], cfg["target_col"])
+    reg = mlops_pipeline.load_registry()
+    return {
+        "drift": drift_summary,
+        "champions": reg.get("champions", {}),
+        "recent_runs": reg.get("runs", [])[-10:],
+    }
+
+
+@app.post("/api/mlops/ingest")
+def mlops_ingest(
+    city: str = Query(..., description="tetouan, marrakech, laayoune, fes"),
+    records: list[dict] = Body(..., description="Liste de mesures horaires {timestamp, load_kw/current_A, temp, humidity, wind}"),
+):
+    """Ingère de nouvelles mesures SCADA/compteurs et met à jour le dataset horaire en mémoire."""
+    city_key = city.lower()
+    if city_key not in CITY_CONFIG:
+        raise HTTPException(400, f"Ville non reconnue : {city}")
+    res = mlops_pipeline.ingest_observations(city_key, records)
+    DATASETS[city_key] = pd.read_csv(CITY_CONFIG[city_key]["data_file"], index_col=0, parse_dates=True)
+    return res
+
+
+@app.post("/api/mlops/retrain")
+def mlops_retrain(city: str = Query("tetouan")):
+    """Déclenche un cycle Champion/Challenger et recharge le modèle s'il est promu."""
+    city_key = city.lower()
+    if city_key not in CITY_CONFIG:
+        raise HTTPException(400, f"Ville non reconnue : {city}")
+    run_res = mlops_pipeline.run_continuous_training(city_key)
+    if run_res["promoted"]:
+        MODELS[city_key] = joblib.load(CITY_CONFIG[city_key]["model_file"])
+    return run_res
+
+
+# ==============================================================================
 # Interface Web Interactive (Dashboard HTML)
 # ==============================================================================
 
@@ -261,609 +515,7 @@ def presets(city: str = "tetouan"):
 @app.get("/dashboard", response_class=HTMLResponse)
 def dashboard():
     """Application web interactive de pilotage énergétique multi-villes."""
-    html_content = """<!DOCTYPE html>
-<html lang="fr">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Plateforme de Prévision Énergétique Multi-Villes — Maroc</title>
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Chart.js CDN -->
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-    <!-- FontAwesome Icons -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
-        body { font-family: 'Inter', sans-serif; background-color: #0f172a; color: #f8fafc; }
-        .card { background-color: #1e293b; border: 1px solid #334155; }
-        .badge { background: rgba(16, 185, 129, 0.15); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.3); }
-        .tab-btn.active { background-color: #3b82f6; color: white; }
-    </style>
-</head>
-<body class="min-h-screen pb-12">
-
-    <!-- Header Navigation -->
-    <header class="border-b border-slate-700 bg-slate-900/80 backdrop-blur sticky top-0 z-50">
-        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex flex-wrap items-center justify-between gap-4">
-            <div class="flex items-center space-x-3">
-                <div class="p-2.5 bg-emerald-500/20 border border-emerald-500/40 rounded-xl">
-                    <i class="fa-solid fa-bolt text-emerald-400 text-xl"></i>
-                </div>
-                <div>
-                    <h1 class="text-lg font-bold tracking-tight text-white flex items-center gap-2">
-                        Prévision Énergétique Multi-Territoires &bull; Maroc
-                        <span class="text-xs px-2 py-0.5 rounded-full badge font-mono">ENSA Fès</span>
-                    </h1>
-                    <p class="text-xs text-slate-400">Modélisation Machine Learning : Tétouan &middot; Marrakech &middot; Laâyoune &middot; Transposition Fès</p>
-                </div>
-            </div>
-
-            <!-- City Selector Pills -->
-            <div class="flex items-center gap-2 bg-slate-800 p-1.5 rounded-xl border border-slate-700">
-                <button onclick="selectCity('tetouan')" id="pillTetouan" class="px-3 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-water text-cyan-300"></i> Tétouan (2017)
-                </button>
-                <button onclick="selectCity('marrakech')" id="pillMarrakech" class="px-3 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-sun text-amber-400"></i> Marrakech (2023)
-                </button>
-                <button onclick="selectCity('laayoune')" id="pillLaayoune" class="px-3 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-wind text-purple-400"></i> Laâyoune (2022-24)
-                </button>
-                <button onclick="selectCity('fes')" id="pillFes" class="px-3 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition flex items-center gap-1.5">
-                    <i class="fa-solid fa-graduation-cap text-emerald-400"></i> Fès–Meknès (ENSA)
-                </button>
-            </div>
-
-            <div class="flex items-center gap-3">
-                <a href="/docs" target="_blank" class="text-xs px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 font-medium flex items-center gap-1.5">
-                    <i class="fa-solid fa-code"></i> API Swagger
-                </a>
-            </div>
-        </div>
-    </header>
-
-    <!-- Main Container -->
-    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-6 space-y-6">
-
-        <!-- Quick Presets Bar -->
-        <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl card">
-            <div class="flex items-center gap-2 text-xs text-slate-400">
-                <i class="fa-solid fa-calendar-day text-blue-400"></i>
-                <span class="font-medium" id="presetsTitle">Scénarios représentatifs pour Tétouan :</span>
-            </div>
-            <div class="flex flex-wrap gap-2" id="presetsContainer">
-                <!-- Injected via JS -->
-            </div>
-        </div>
-
-        <!-- Metric KPI Cards -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div class="card p-4 rounded-xl">
-                <div class="flex justify-between items-start">
-                    <div>
-                        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider" id="kpiEnergyLabel">Charge Quotidienne Prévue</p>
-                        <h3 class="text-2xl font-bold text-white mt-1" id="kpiEnergy">-</h3>
-                    </div>
-                    <div class="p-2.5 bg-blue-500/10 rounded-lg text-blue-400">
-                        <i class="fa-solid fa-battery-three-quarters text-lg"></i>
-                    </div>
-                </div>
-                <div class="mt-3 flex items-center text-xs text-slate-400">
-                    <span>Observé : <strong class="text-slate-200" id="kpiObsEnergy">-</strong></span>
-                </div>
-            </div>
-
-            <div class="card p-4 rounded-xl">
-                <div class="flex justify-between items-start">
-                    <div>
-                        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Pointe Journalière</p>
-                        <h3 class="text-2xl font-bold text-amber-400 mt-1" id="kpiPeakLoad">-</h3>
-                    </div>
-                    <div class="p-2.5 bg-amber-500/10 rounded-lg text-amber-400">
-                        <i class="fa-solid fa-chart-line text-lg"></i>
-                    </div>
-                </div>
-                <div class="mt-3 flex items-center text-xs text-slate-400">
-                    <span>Heure de pointe : <strong class="text-slate-200" id="kpiPeakHour">- h</strong></span>
-                </div>
-            </div>
-
-            <div class="card p-4 rounded-xl">
-                <div class="flex justify-between items-start">
-                    <div>
-                        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Émissions Estimées</p>
-                        <h3 class="text-2xl font-bold text-emerald-400 mt-1" id="kpiEmissions">-</h3>
-                    </div>
-                    <div class="p-2.5 bg-emerald-500/10 rounded-lg text-emerald-400">
-                        <i class="fa-solid fa-smog text-lg"></i>
-                    </div>
-                </div>
-                <div class="mt-3 flex items-center text-xs text-slate-400">
-                    <span id="kpiEmissionsSub">Intensité carbone : 0.658 kg/kWh</span>
-                </div>
-            </div>
-
-            <div class="card p-4 rounded-xl">
-                <div class="flex justify-between items-start">
-                    <div>
-                        <p class="text-xs font-medium text-slate-400 uppercase tracking-wider">Modèle Certifié</p>
-                        <h3 class="text-sm font-bold text-purple-400 mt-1" id="kpiModel">-</h3>
-                    </div>
-                    <div class="p-2.5 bg-purple-500/10 rounded-lg text-purple-400">
-                        <i class="fa-solid fa-bullseye text-lg"></i>
-                    </div>
-                </div>
-                <div class="mt-3 flex items-center text-xs text-emerald-400" id="kpiGain">
-                    <i class="fa-solid fa-arrow-down mr-1"></i> Gain vs Persistance
-                </div>
-            </div>
-        </div>
-
-        <!-- Main Chart & Controls Section -->
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            
-            <!-- Left Chart Area (2 Cols) -->
-            <div class="lg:col-span-2 card p-5 rounded-xl space-y-4">
-                <div class="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h2 class="text-base font-semibold text-white flex items-center gap-2">
-                            <span id="chartTitle">Courbe de Charge Horaire</span>
-                            <span class="text-xs px-2 py-0.5 rounded bg-slate-700 text-slate-300 font-mono" id="currentDateDisplay">-</span>
-                        </h2>
-                        <p class="text-xs text-slate-400" id="chartSubtitle">Prévision J+1, observé réseau et intervalle à 90%</p>
-                    </div>
-
-                    <!-- Zone Switcher (Only for Tetouan) -->
-                    <div id="zoneSwitchContainer" class="flex bg-slate-800 p-1 rounded-lg border border-slate-700 text-xs">
-                        <button onclick="setZone('total')" id="btnZoneTotal" class="px-2.5 py-1 rounded font-medium bg-blue-600 text-white transition">Total</button>
-                        <button onclick="setZone('zone1')" id="btnZone1" class="px-2.5 py-1 rounded font-medium text-slate-400 hover:text-white transition">Z1</button>
-                        <button onclick="setZone('zone2')" id="btnZone2" class="px-2.5 py-1 rounded font-medium text-slate-400 hover:text-white transition">Z2</button>
-                        <button onclick="setZone('zone3')" id="btnZone3" class="px-2.5 py-1 rounded font-medium text-slate-400 hover:text-white transition">Z3</button>
-                    </div>
-                </div>
-
-                <!-- Canvas -->
-                <div class="h-80 w-full relative">
-                    <canvas id="forecastChart"></canvas>
-                </div>
-
-                <!-- Chart Legend Footer -->
-                <div class="pt-2 border-t border-slate-800 flex flex-wrap items-center justify-between text-xs text-slate-400">
-                    <div class="flex items-center gap-4">
-                        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-blue-500 inline-block"></span> Prévision J+1</span>
-                        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-emerald-400 inline-block"></span> Observé Réseau</span>
-                        <span class="flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-amber-500/40 inline-block"></span> Intervalle 90%</span>
-                        <span id="whatifLegend" class="hidden flex items-center gap-1.5"><span class="w-3 h-3 rounded bg-purple-400 inline-block"></span> Simulation Météo</span>
-                    </div>
-                    <span class="italic text-[11px]" id="unitFootnote">Unité : Kilowatts (kW)</span>
-                </div>
-            </div>
-
-            <!-- Right Interactive Simulator Controls (1 Col) -->
-            <div class="card p-5 rounded-xl space-y-5">
-                <h3 class="text-sm font-semibold text-white uppercase tracking-wider border-b border-slate-800 pb-2 flex items-center gap-2">
-                    <i class="fa-solid fa-sliders text-blue-400"></i> Paramètres & Inférence
-                </h3>
-
-                <!-- Date Selector Form -->
-                <div class="space-y-1.5">
-                    <label class="text-xs font-medium text-slate-300">Date d'évaluation :</label>
-                    <div class="flex gap-2">
-                        <input type="date" id="inputDate"
-                               class="bg-slate-900 border border-slate-700 text-white rounded-lg px-3 py-1.5 text-xs w-full focus:outline-none focus:border-blue-500">
-                        <button onclick="updateForecast()" class="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 rounded-lg text-xs font-semibold text-white transition flex items-center gap-1">
-                            <i class="fa-solid fa-arrows-rotate"></i>
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Climate Sensitivity Slider (What-If) -->
-                <div class="space-y-2 pt-2 border-t border-slate-800" id="climateSliderSection">
-                    <div class="flex justify-between items-center text-xs">
-                        <label class="font-medium text-slate-300 flex items-center gap-1.5">
-                            <i class="fa-solid fa-temperature-half text-amber-400"></i> Simulation Thermique (What-If)
-                        </label>
-                        <span class="font-mono font-bold text-amber-400" id="deltaTempDisplay">0.0 °C</span>
-                    </div>
-                    <input type="range" id="sliderDeltaTemp" min="-5" max="5" step="0.5" value="0"
-                           oninput="onTempSliderChange(this.value)"
-                           class="w-full accent-amber-500 bg-slate-900 cursor-pointer">
-                    <div class="flex justify-between text-[10px] text-slate-500">
-                        <span>-5°C (Grand froid)</span>
-                        <span>0°C (Observé)</span>
-                        <span>+5°C (Canicule)</span>
-                    </div>
-                </div>
-
-                <!-- Carbon Factor Slider -->
-                <div class="space-y-2 pt-2 border-t border-slate-800" id="carbonSliderSection">
-                    <div class="flex justify-between items-center text-xs">
-                        <label class="font-medium text-slate-300 flex items-center gap-1.5">
-                            <i class="fa-solid fa-leaf text-emerald-400"></i> Intensité Carbone du Réseau
-                        </label>
-                        <span class="font-mono font-bold text-emerald-400" id="factorDisplay">0.658 kg/kWh</span>
-                    </div>
-                    <input type="range" id="sliderFactor" min="0.400" max="0.800" step="0.010" value="0.658"
-                           oninput="onFactorSliderChange(this.value)"
-                           class="w-full accent-emerald-500 bg-slate-900 cursor-pointer">
-                    <div class="flex justify-between text-[10px] text-slate-500">
-                        <span>0.400 (Solaire/Éolien)</span>
-                        <span>0.658 (Central)</span>
-                        <span>0.720 (Haut)</span>
-                    </div>
-                </div>
-
-                <!-- Transition Impact Summary Box -->
-                <div class="bg-slate-900/80 p-3 rounded-lg border border-slate-800 text-xs space-y-1.5" id="transitionBox">
-                    <p class="font-semibold text-slate-300 flex items-center gap-1.5">
-                        <i class="fa-solid fa-solar-panel text-amber-400"></i> Écrêtement Solaire Diurne (15%)
-                    </p>
-                    <p class="text-emerald-400 font-mono font-semibold" id="solarSavingsText">
-                        Calcul en cours...
-                    </p>
-                </div>
-
-            </div>
-        </div>
-
-        <!-- Comparative Multi-City Cards -->
-        <div class="card p-5 rounded-xl space-y-4">
-            <h3 class="text-sm font-semibold text-white uppercase tracking-wider flex items-center gap-2">
-                <i class="fa-solid fa-city text-blue-400"></i> Synthèse Comparative des Villes Marocaines
-            </h3>
-            <div class="grid grid-cols-1 md:grid-cols-4 gap-4 text-xs">
-                
-                <!-- Tetouan -->
-                <div class="bg-slate-900/60 p-3.5 rounded-lg border border-slate-700/60 space-y-1.5">
-                    <div class="flex justify-between items-center">
-                        <h4 class="font-bold text-white">Tétouan</h4>
-                        <span class="badge text-[10px] px-2 py-0.5 rounded">SCADA</span>
-                    </div>
-                    <p class="text-slate-400">Tanger-Tétouan &middot; Méditerranéen</p>
-                    <div class="font-mono text-slate-300 pt-1 border-t border-slate-800 space-y-0.5">
-                        <div>Charge moy : <strong>64.3 MW</strong></div>
-                        <div>Pointe : <strong>132.8 MW (20h)</strong></div>
-                        <div>Modèle : <strong>XGBoost écart (+36%)</strong></div>
-                    </div>
-                </div>
-
-                <!-- Marrakech -->
-                <div class="bg-slate-900/60 p-3.5 rounded-lg border border-slate-700/60 space-y-1.5">
-                    <div class="flex justify-between items-center">
-                        <h4 class="font-bold text-white">Marrakech</h4>
-                        <span class="badge text-[10px] px-2 py-0.5 rounded">2023</span>
-                    </div>
-                    <p class="text-slate-400">Marrakech-Safi &middot; Semi-aride</p>
-                    <div class="font-mono text-slate-300 pt-1 border-t border-slate-800 space-y-0.5">
-                        <div>Charge moy : <strong>1.32 MW</strong></div>
-                        <div>Pointe : <strong>2.51 MW (15h)</strong></div>
-                        <div>Modèle : <strong>Linéaire (+20%)</strong></div>
-                    </div>
-                </div>
-
-                <!-- Laayoune -->
-                <div class="bg-slate-900/60 p-3.5 rounded-lg border border-slate-700/60 space-y-1.5">
-                    <div class="flex justify-between items-center">
-                        <h4 class="font-bold text-white">Laâyoune</h4>
-                        <span class="badge text-[10px] px-2 py-0.5 rounded">22 kV</span>
-                    </div>
-                    <p class="text-slate-400">Sahara &middot; Océanique</p>
-                    <div class="font-mono text-slate-300 pt-1 border-t border-slate-800 space-y-0.5">
-                        <div>Courant moy : <strong>561 A</strong></div>
-                        <div>Pointe : <strong>1 284 A (21h)</strong></div>
-                        <div>Modèle : <strong>Linéaire (+11%)</strong></div>
-                    </div>
-                </div>
-
-                <!-- Fes -->
-                <div class="bg-slate-900/60 p-3.5 rounded-lg border border-blue-500/40 space-y-1.5">
-                    <div class="flex justify-between items-center">
-                        <h4 class="font-bold text-white">Fès–Meknès</h4>
-                        <span class="badge text-[10px] px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border-blue-500/40">ENSA Fès</span>
-                    </div>
-                    <p class="text-slate-400">Continental méditerranéen</p>
-                    <div class="font-mono text-slate-300 pt-1 border-t border-slate-800 space-y-0.5">
-                        <div>Transposition méthodologique</div>
-                        <div>Sensibilité thermique extrême</div>
-                        <div>Chauffage hiver & Clim été</div>
-                    </div>
-                </div>
-
-            </div>
-        </div>
-
-    </main>
-
-    <!-- Embedded Client JS -->
-    <script>
-        let currentCity = 'tetouan';
-        let currentChart = null;
-        let currentData = null;
-        let currentZone = 'total';
-        let currentDeltaTemp = 0.0;
-        let currentFactor = 0.658;
-
-        const cityDates = {
-            tetouan: { default: "2017-11-15", min: "2017-01-08", max: "2017-12-30" },
-            marrakech: { default: "2023-11-15", min: "2023-01-16", max: "2024-01-08" },
-            laayoune: { default: "2023-07-15", min: "2022-09-22", max: "2023-09-14" },
-            fes: { default: "2023-11-15", min: "2023-01-16", max: "2023-12-31" }
-        };
-
-        function selectCity(city) {
-            currentCity = city;
-            ['pillTetouan', 'pillMarrakech', 'pillLaayoune', 'pillFes'].forEach(id => {
-                const el = document.getElementById(id);
-                el.className = 'px-3 py-1 rounded-lg text-xs font-semibold text-slate-400 hover:text-white transition flex items-center gap-1.5';
-            });
-            if (city === 'tetouan') document.getElementById('pillTetouan').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white transition flex items-center gap-1.5';
-            if (city === 'marrakech') document.getElementById('pillMarrakech').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white transition flex items-center gap-1.5';
-            if (city === 'laayoune') document.getElementById('pillLaayoune').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white transition flex items-center gap-1.5';
-            if (city === 'fes') document.getElementById('pillFes').className = 'px-3 py-1 rounded-lg text-xs font-semibold bg-blue-600 text-white transition flex items-center gap-1.5';
-
-            // Show/hide zone switcher
-            const zSwitch = document.getElementById('zoneSwitchContainer');
-            if (city === 'tetouan') zSwitch.classList.remove('hidden'); else zSwitch.classList.add('hidden');
-
-            // Configure date input
-            const dCfg = cityDates[city];
-            const inp = document.getElementById('inputDate');
-            inp.min = dCfg.min;
-            inp.max = dCfg.max;
-            inp.value = dCfg.default;
-
-            loadPresets();
-            updateForecast();
-        }
-
-        async function loadPresets() {
-            const res = await fetch(`/api/presets?city=${currentCity}`);
-            const presets = await res.json();
-            const container = document.getElementById('presetsContainer');
-            container.innerHTML = '';
-            document.getElementById('presetsTitle').innerText = `Scénarios représentatifs pour ${currentCity.toUpperCase()} :`;
-
-            presets.forEach(p => {
-                const btn = document.createElement('button');
-                btn.className = 'text-xs px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 transition border border-slate-700';
-                btn.innerText = p.label;
-                btn.onclick = () => {
-                    document.getElementById('inputDate').value = p.date;
-                    updateForecast();
-                };
-                container.appendChild(btn);
-            });
-        }
-
-        async function updateForecast() {
-            const date = document.getElementById('inputDate').value;
-            document.getElementById('currentDateDisplay').innerText = `${currentCity.toUpperCase()} &bull; ${date}`;
-            
-            try {
-                const url = `/forecast?city=${currentCity}&date=${date}&delta_temp=${currentDeltaTemp}&emission_factor=${currentFactor}`;
-                const res = await fetch(url);
-                if (!res.ok) {
-                    const err = await res.json();
-                    alert("Erreur : " + err.detail);
-                    return;
-                }
-                currentData = await res.json();
-                renderKPIs(currentData);
-                renderChart(currentData);
-            } catch (e) {
-                console.error("Erreur de chargement :", e);
-            }
-        }
-
-        function renderKPIs(d) {
-            const unit = d.unite;
-            const energyUnit = d.energy_unit;
-            
-            const totalVal = unit === 'kW' ? (d.total_prevu / 1000).toFixed(1) : d.total_prevu.toFixed(1);
-            document.getElementById('kpiEnergy').innerText = `${Number(totalVal).toLocaleString('fr-FR')} ${energyUnit}`;
-            
-            if (d.total_observe) {
-                const obsVal = unit === 'kW' ? (d.total_observe / 1000).toFixed(1) : d.total_observe.toFixed(1);
-                document.getElementById('kpiObsEnergy').innerText = `${Number(obsVal).toLocaleString('fr-FR')} ${energyUnit}`;
-            } else {
-                document.getElementById('kpiObsEnergy').innerText = "Non disponible";
-            }
-
-            // Peak
-            let maxVal = -1, peakHour = 0;
-            d.prevision.forEach((val, h) => {
-                if (val > maxVal) { maxVal = val; peakHour = h; }
-            });
-            document.getElementById('kpiPeakLoad').innerText = `${Math.round(maxVal).toLocaleString('fr-FR')} ${unit}`;
-            document.getElementById('kpiPeakHour').innerText = `${peakHour}h00`;
-
-            // Model KPI
-            document.getElementById('kpiModel').innerText = d.modele;
-            if (currentCity === 'tetouan') {
-                document.getElementById('kpiGain').innerHTML = '<i class="fa-solid fa-arrow-down mr-1"></i> -36.1% vs persistance (RMSE)';
-            } else if (currentCity === 'marrakech') {
-                document.getElementById('kpiGain').innerHTML = '<i class="fa-solid fa-arrow-down mr-1"></i> -20.0% vs persistance (RMSE)';
-            } else if (currentCity === 'laayoune') {
-                document.getElementById('kpiGain').innerHTML = '<i class="fa-solid fa-arrow-down mr-1"></i> -11.4% vs persistance (RMSE)';
-            } else {
-                document.getElementById('kpiGain').innerHTML = '<i class="fa-solid fa-arrow-down mr-1"></i> -70.6% vs persistance (RMSE)';
-            }
-
-            // Emissions
-            if (d.emissions_estimees_tCO2) {
-                document.getElementById('carbonSliderSection').classList.remove('hidden');
-                document.getElementById('transitionBox').classList.remove('hidden');
-                const emCentral = d.emissions_estimees_tCO2.central || d.emissions_estimees_tCO2.personnalise;
-                document.getElementById('kpiEmissions').innerText = `${Number(emCentral).toLocaleString('fr-FR')} tCO₂`;
-                document.getElementById('kpiEmissionsSub').innerText = `Scénarios : ${d.emissions_estimees_tCO2.bas} à ${d.emissions_estimees_tCO2.haut} t`;
-                
-                const solarMwh = (totalVal * 0.15).toFixed(1);
-                const solarCo2 = (solarMwh * currentFactor).toFixed(1);
-                document.getElementById('solarSavingsText').innerHTML = `&approx; -${solarMwh} ${energyUnit} &bull; -${solarCo2} tCO₂ / jour`;
-            } else {
-                document.getElementById('carbonSliderSection').classList.add('hidden');
-                document.getElementById('transitionBox').classList.add('hidden');
-                document.getElementById('kpiEmissions').innerText = "Non applicable";
-                document.getElementById('kpiEmissionsSub').innerText = "Mesures en Ampères (non kWh)";
-            }
-        }
-
-        function renderChart(d) {
-            const ctx = document.getElementById('forecastChart').getContext('2d');
-            const hours = Array.from({length: 24}, (_, i) => `${i}h`);
-            const unit = d.unite;
-            document.getElementById('unitFootnote').innerText = `Unité : ${unit === 'kW' ? 'Kilowatts (kW)' : 'Ampères (A)'}`;
-
-            let seriesPred = d.prevision;
-            let seriesLower = d.prevision_lower_90;
-            let seriesUpper = d.prevision_upper_90;
-            let seriesObs = d.observe;
-
-            if (currentCity === 'tetouan' && d.zones) {
-                if (currentZone === 'zone1') {
-                    seriesPred = d.zones.zone1_kw;
-                    seriesLower = seriesPred.map(v => v * 0.95);
-                    seriesUpper = seriesPred.map(v => v * 1.05);
-                    seriesObs = d.observe.map(v => v * 0.48);
-                } else if (currentZone === 'zone2') {
-                    seriesPred = d.zones.zone2_kw;
-                    seriesLower = seriesPred.map(v => v * 0.95);
-                    seriesUpper = seriesPred.map(v => v * 1.05);
-                    seriesObs = d.observe.map(v => v * 0.313);
-                } else if (currentZone === 'zone3') {
-                    seriesPred = d.zones.zone3_kw;
-                    seriesLower = seriesPred.map(v => v * 0.95);
-                    seriesUpper = seriesPred.map(v => v * 1.05);
-                    seriesObs = d.observe.map(v => v * 0.207);
-                }
-            }
-
-            if (currentChart) currentChart.destroy();
-
-            const datasets = [
-                {
-                    label: `Prévision (${unit})`,
-                    data: seriesPred,
-                    borderColor: '#3b82f6',
-                    backgroundColor: '#3b82f6',
-                    borderWidth: 2.5,
-                    tension: 0.3,
-                    pointRadius: 2,
-                    zIndex: 10
-                },
-                {
-                    label: `Observé (${unit})`,
-                    data: seriesObs,
-                    borderColor: '#10b981',
-                    backgroundColor: '#10b981',
-                    borderWidth: 2,
-                    borderDash: [4, 4],
-                    tension: 0.3,
-                    pointRadius: 2,
-                    zIndex: 9
-                },
-                {
-                    label: 'Borne haute 90%',
-                    data: seriesUpper,
-                    borderColor: 'rgba(245, 158, 11, 0.1)',
-                    backgroundColor: 'rgba(245, 158, 11, 0.15)',
-                    borderWidth: 0,
-                    fill: '+1',
-                    pointRadius: 0
-                },
-                {
-                    label: 'Borne basse 90%',
-                    data: seriesLower,
-                    borderColor: 'rgba(245, 158, 11, 0.1)',
-                    backgroundColor: 'transparent',
-                    borderWidth: 0,
-                    pointRadius: 0
-                }
-            ];
-
-            if (Math.abs(currentDeltaTemp) > 1e-3 && currentCity !== 'laayoune') {
-                document.getElementById('whatifLegend').classList.remove('hidden');
-                datasets.push({
-                    label: 'Sans anomalie thermique',
-                    data: d.prevision_base,
-                    borderColor: '#c084fc',
-                    borderWidth: 1.5,
-                    borderDash: [2, 2],
-                    pointRadius: 0
-                });
-            } else {
-                document.getElementById('whatifLegend').classList.add('hidden');
-            }
-
-            currentChart = new Chart(ctx, {
-                type: 'line',
-                data: { labels: hours, datasets: datasets },
-                options: {
-                    responsive: true,
-                    maintainAspectRatio: false,
-                    interaction: { mode: 'index', intersect: false },
-                    plugins: {
-                        legend: { display: false },
-                        tooltip: {
-                            backgroundColor: '#0f172a',
-                            titleColor: '#f8fafc',
-                            borderColor: '#334155',
-                            borderWidth: 1,
-                            padding: 10
-                        }
-                    },
-                    scales: {
-                        x: {
-                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
-                            ticks: { color: '#94a3b8', font: { size: 10 } }
-                        },
-                        y: {
-                            grid: { color: 'rgba(255, 255, 255, 0.05)' },
-                            ticks: {
-                                color: '#94a3b8',
-                                font: { size: 10 },
-                                callback: val => (unit === 'kW' && val >= 1000) ? (val / 1000).toFixed(0) + ' MW' : val + ' ' + unit
-                            }
-                        }
-                    }
-                }
-            });
-        }
-
-        function setZone(z) {
-            currentZone = z;
-            ['btnZoneTotal', 'btnZone1', 'btnZone2', 'btnZone3'].forEach(id => {
-                document.getElementById(id).className = 'px-2.5 py-1 rounded font-medium text-slate-400 hover:text-white transition';
-            });
-            if (z === 'total') document.getElementById('btnZoneTotal').className = 'px-2.5 py-1 rounded font-medium bg-blue-600 text-white transition';
-            if (z === 'zone1') document.getElementById('btnZone1').className = 'px-2.5 py-1 rounded font-medium bg-blue-600 text-white transition';
-            if (z === 'zone2') document.getElementById('btnZone2').className = 'px-2.5 py-1 rounded font-medium bg-blue-600 text-white transition';
-            if (z === 'zone3') document.getElementById('btnZone3').className = 'px-2.5 py-1 rounded font-medium bg-blue-600 text-white transition';
-            if (currentData) renderChart(currentData);
-        }
-
-        function onTempSliderChange(val) {
-            currentDeltaTemp = parseFloat(val);
-            document.getElementById('deltaTempDisplay').innerText = (currentDeltaTemp > 0 ? '+' : '') + currentDeltaTemp.toFixed(1) + ' °C';
-            updateForecast();
-        }
-
-        function onFactorSliderChange(val) {
-            currentFactor = parseFloat(val);
-            document.getElementById('factorDisplay').innerText = currentFactor.toFixed(3) + ' kg/kWh';
-            if (currentData && currentData.unite === 'kW') {
-                const kwh = currentData.total_prevu;
-                const co2 = (kwh * currentFactor / 1000).toFixed(1);
-                document.getElementById('kpiEmissions').innerText = `${Number(co2).toLocaleString('fr-FR')} tCO₂`;
-            }
-        }
-
-        window.addEventListener('DOMContentLoaded', () => {
-            selectCity('tetouan');
-        });
-    </script>
-</body>
-</html>
-"""
-    return HTMLResponse(content=html_content, status_code=200)
+    tpl = ROOT / "templates" / "dashboard.html"
+    if not tpl.exists():
+        raise HTTPException(500, "Template dashboard.html introuvable.")
+    return HTMLResponse(content=tpl.read_text(encoding="utf-8"), status_code=200)

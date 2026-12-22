@@ -1,0 +1,30 @@
+{
+  "runs": [
+    {
+      "timestamp_utc": "2026-12-22T04:53:56.334355+00:00",
+      "city": "marrakech",
+      "rows_total": 8567,
+      "latest_data": "2024-01-08 23:00:00",
+      "champion_name": "Ensemble SOTA (Hybride)",
+      "champion_rmse": 153.42,
+      "challenger_rmse": 145.6,
+      "promoted": true,
+      "drift": {
+        "status": "drift_detected",
+        "window_hours": 336,
+        "ref_mean": 1333.18,
+        "recent_mean": 1284.4,
+        "target_drift_pct": -3.66,
+        "temp_drift_degC": -8.21
+      },
+      "duration_s": 1.59
+    }
+  ],
+  "champions": {
+    "marrakech": {
+      "model": "Ensemble SOTA (MLOps CT)",
+      "rmse": 145.6,
+      "updated_at": "2026-12-22T04:53:56.334355+00:00"
+    }
+  }
+}

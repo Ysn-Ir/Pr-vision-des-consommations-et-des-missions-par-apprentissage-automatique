@@ -18,13 +18,14 @@ import httpx
 import joblib
 
 from sklearn.linear_model import LinearRegression
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.ensemble import RandomForestRegressor, HistGradientBoostingRegressor
+from sklearn.neural_network import MLPRegressor
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from xgboost import XGBRegressor
 
-from forecast_utils import ResidualModel
+from forecast_utils import ResidualModel, SOTAEnsembleModel, PyTorchTemporalAttentionRegressor
 
 warnings.filterwarnings("ignore")
 SEED = 42
@@ -180,15 +181,54 @@ def train_and_evaluate_fes():
         "XGBoost sur écart à la veille": lambda: ResidualModel(
             XGBRegressor(n_estimators=200, max_depth=5, learning_rate=0.04, random_state=SEED, n_jobs=-1, tree_method="hist"),
             base_col="lag_24"
-        )
+        ),
+        "HistGradientBoosting (Résiduel)": lambda: ResidualModel(
+            HistGradientBoostingRegressor(max_iter=250, max_depth=4, learning_rate=0.03, min_samples_leaf=20, l2_regularization=5.0, random_state=SEED),
+            base_col="lag_24"
+        ),
+        "Réseau de Neurones (MLP Résiduel)": lambda: ResidualModel(
+            Pipeline([
+                ("pre", pre),
+                ("mlp", MLPRegressor(
+                    hidden_layer_sizes=(64, 32), activation="relu", alpha=1.0,
+                    learning_rate_init=0.003, max_iter=300, early_stopping=True,
+                    validation_fraction=0.15, n_iter_no_change=15, random_state=SEED
+                ))
+            ]),
+            base_col="lag_24"
+        ),
+        "Deep GRU-Attention (PyTorch)": lambda: PyTorchTemporalAttentionRegressor(
+            base_col="lag_24", epochs=60, batch_size=128, lr=3e-3, seed=SEED
+        ),
     }
     
     val_scores = {}
+    val_fitted = {}
     for name, mk in makers.items():
         m = mk().fit(tr[FEATURES], tr["load_kw"])
         p = m.predict(va[FEATURES])
         val_scores[name] = metrics(va["load_kw"], p)
-        print(f"Validation [{name:30s}] -> RMSE: {val_scores[name]['RMSE']:,.0f} kW | MAE: {val_scores[name]['MAE']:,.0f} kW")
+        val_fitted[name] = m
+        print(f"Validation [{name:32s}] -> RMSE: {val_scores[name]['RMSE']:,.0f} kW | MAE: {val_scores[name]['MAE']:,.0f} kW")
+
+    ens_val = SOTAEnsembleModel([
+        ("linear", val_fitted["Régression linéaire"]),
+        ("xgb_res", val_fitted["XGBoost sur écart à la veille"]),
+        ("hgbr_res", val_fitted["HistGradientBoosting (Résiduel)"]),
+        ("mlp_res", val_fitted["Réseau de Neurones (MLP Résiduel)"]),
+        ("gru_attn", val_fitted["Deep GRU-Attention (PyTorch)"]),
+    ])
+    w_opt = ens_val.optimize_weights(va[FEATURES], va["load_kw"])
+    val_scores["Ensemble SOTA (Hybride)"] = metrics(va["load_kw"], ens_val.predict(va[FEATURES]))
+    print(f"Validation [{'Ensemble SOTA (Hybride)':32s}] -> RMSE: {val_scores['Ensemble SOTA (Hybride)']['RMSE']:,.0f} kW | Poids: {w_opt}")
+
+    makers["Ensemble SOTA (Hybride)"] = lambda: SOTAEnsembleModel([
+        ("linear", makers["Régression linéaire"]()),
+        ("xgb_res", makers["XGBoost sur écart à la veille"]()),
+        ("hgbr_res", makers["HistGradientBoosting (Résiduel)"]()),
+        ("mlp_res", makers["Réseau de Neurones (MLP Résiduel)"]()),
+        ("gru_attn", makers["Deep GRU-Attention (PyTorch)"]()),
+    ], weights=w_opt)
         
     selected_name = min(val_scores, key=lambda k: val_scores[k]["RMSE"])
     print(f"--> Modèle retenu sur la validation : {selected_name}")

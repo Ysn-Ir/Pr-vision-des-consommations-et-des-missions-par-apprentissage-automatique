@@ -14,14 +14,15 @@ import pandas as pd
 import httpx
 import joblib
 
-from sklearn.linear_model import LinearRegression
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.linear_model import Ridge
+from sklearn.ensemble import RandomForestRegressor, HistGradientBoostingRegressor
+from sklearn.neural_network import MLPRegressor
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 from xgboost import XGBRegressor
 
-from forecast_utils import ResidualModel
+from forecast_utils import ResidualModel, SOTAEnsembleModel, PyTorchTemporalAttentionRegressor
 
 warnings.filterwarnings("ignore")
 SEED = 42
@@ -33,11 +34,13 @@ ART.mkdir(exist_ok=True)
 # Facteurs d'émission du réseau national marocain (kgCO2/kWh)
 FACTORS = {"bas": 0.596, "central": 0.658, "haut": 0.720}
 
-# Jours fériés au Maroc en 2023
-HOLIDAYS_2023 = pd.to_datetime([
+# Jours fériés au Maroc (2022–2024)
+HOLIDAYS_MA = pd.to_datetime([
+    "2022-10-08", "2022-11-06", "2022-11-18",
     "2023-01-01", "2023-01-11", "2023-05-01", "2023-07-30", "2023-08-14",
     "2023-08-20", "2023-08-21", "2023-11-06", "2023-11-18",
-    "2023-04-21", "2023-04-22", "2023-06-28", "2023-06-29", "2023-07-19", "2023-09-27"
+    "2023-04-21", "2023-04-22", "2023-06-28", "2023-06-29", "2023-07-19", "2023-09-27",
+    "2024-01-01"
 ])
 # Période de Ramadan 2023
 RAMADAN_START_2023 = pd.Timestamp("2023-03-23")
@@ -88,8 +91,13 @@ def fetch_or_load_weather(city_name, lat, lon, start_date, end_date):
     return df
 
 
-def build_features(df_load, df_weather, target_col="load_kw"):
+def build_features(df_load, df_weather, target_col="load_kw", min_valid_value=None):
     df = df_load.join(df_weather, how="inner")
+    if min_valid_value is not None:
+        n_invalid = int((df[target_col] < min_valid_value).sum())
+        if n_invalid > 0:
+            print(f"Nettoyage : {n_invalid} valeurs aberrantes (< {min_valid_value}) remplacées par interpolation temporelle.")
+            df.loc[df[target_col] < min_valid_value, target_col] = np.nan
     df["temp"] = df["temp"].interpolate(method="time")
     df["humidity"] = df["humidity"].interpolate(method="time")
     df["wind"] = df["wind"].interpolate(method="time")
@@ -99,7 +107,7 @@ def build_features(df_load, df_weather, target_col="load_kw"):
     df["hour"] = df.index.hour
     df["dow"] = df.index.dayofweek
     df["is_weekend"] = df["dow"].isin([5, 6]).astype(int)
-    df["is_holiday"] = df.index.normalize().isin(HOLIDAYS_2023).astype(int)
+    df["is_holiday"] = df.index.normalize().isin(HOLIDAYS_MA).astype(int)
     df["is_ramadan"] = ((df.index >= RAMADAN_START_2023) & (df.index <= RAMADAN_END_2023)).astype(int)
     
     # Variables thermiques
@@ -144,22 +152,69 @@ def train_and_evaluate_city(city_key, df, target_col="load_kw", train_end="2023-
     ])
     
     makers = {
-        "Régression linéaire": lambda: Pipeline([("pre", pre), ("lr", LinearRegression())]),
+        "Régression linéaire (Ridge)": lambda: Pipeline([("pre", pre), ("lr", Ridge(alpha=10.0))]),
         "Forêt aléatoire": lambda: RandomForestRegressor(n_estimators=150, max_depth=12, random_state=SEED, n_jobs=-1),
-        "XGBoost": lambda: XGBRegressor(n_estimators=200, max_depth=5, learning_rate=0.04, random_state=SEED, n_jobs=-1, tree_method="hist"),
+        "XGBoost": lambda: XGBRegressor(
+            n_estimators=200, max_depth=3, learning_rate=0.03,
+            subsample=0.8, colsample_bytree=0.8, min_child_weight=15, reg_lambda=5.0,
+            random_state=SEED, n_jobs=-1, tree_method="hist"
+        ),
         "XGBoost sur écart à la veille": lambda: ResidualModel(
-            XGBRegressor(n_estimators=200, max_depth=5, learning_rate=0.04, random_state=SEED, n_jobs=-1, tree_method="hist"),
+            XGBRegressor(
+                n_estimators=200, max_depth=3, learning_rate=0.03,
+                subsample=0.8, colsample_bytree=0.8, min_child_weight=15, reg_lambda=5.0,
+                random_state=SEED, n_jobs=-1, tree_method="hist"
+            ),
             base_col="lag_24"
-        )
+        ),
+        "HistGradientBoosting (Résiduel)": lambda: ResidualModel(
+            HistGradientBoostingRegressor(max_iter=250, max_depth=4, learning_rate=0.03, min_samples_leaf=20, l2_regularization=5.0, random_state=SEED),
+            base_col="lag_24"
+        ),
+        "Réseau de Neurones (MLP Résiduel)": lambda: ResidualModel(
+            Pipeline([
+                ("pre", pre),
+                ("mlp", MLPRegressor(
+                    hidden_layer_sizes=(64, 32), activation="relu", alpha=1.0,
+                    learning_rate_init=0.003, max_iter=300, early_stopping=True,
+                    validation_fraction=0.15, n_iter_no_change=15, random_state=SEED
+                ))
+            ]),
+            base_col="lag_24"
+        ),
+        "Deep GRU-Attention (PyTorch)": lambda: PyTorchTemporalAttentionRegressor(
+            base_col="lag_24", epochs=60, batch_size=128, lr=3e-3, seed=SEED
+        ),
     }
     
     # Sélection sur validation
     val_scores = {}
+    val_fitted = {}
     for name, mk in makers.items():
         m = mk().fit(tr[FEATURES], tr[target_col])
         p = m.predict(va[FEATURES])
         val_scores[name] = metrics(va[target_col], p)
-        print(f"Validation [{name:30s}] -> RMSE: {val_scores[name]['RMSE']:.1f} | MAE: {val_scores[name]['MAE']:.1f}")
+        val_fitted[name] = m
+        print(f"Validation [{name:32s}] -> RMSE: {val_scores[name]['RMSE']:.1f} | MAE: {val_scores[name]['MAE']:.1f}")
+
+    ens_val = SOTAEnsembleModel([
+        ("ridge", val_fitted["Régression linéaire (Ridge)"]),
+        ("xgb_res", val_fitted["XGBoost sur écart à la veille"]),
+        ("hgbr_res", val_fitted["HistGradientBoosting (Résiduel)"]),
+        ("mlp_res", val_fitted["Réseau de Neurones (MLP Résiduel)"]),
+        ("gru_attn", val_fitted["Deep GRU-Attention (PyTorch)"]),
+    ])
+    w_opt = ens_val.optimize_weights(va[FEATURES], va[target_col])
+    val_scores["Ensemble SOTA (Hybride)"] = metrics(va[target_col], ens_val.predict(va[FEATURES]))
+    print(f"Validation [{'Ensemble SOTA (Hybride)':32s}] -> RMSE: {val_scores['Ensemble SOTA (Hybride)']['RMSE']:.1f} | Poids: {w_opt}")
+
+    makers["Ensemble SOTA (Hybride)"] = lambda: SOTAEnsembleModel([
+        ("ridge", makers["Régression linéaire (Ridge)"]()),
+        ("xgb_res", makers["XGBoost sur écart à la veille"]()),
+        ("hgbr_res", makers["HistGradientBoosting (Résiduel)"]()),
+        ("mlp_res", makers["Réseau de Neurones (MLP Résiduel)"]()),
+        ("gru_attn", makers["Deep GRU-Attention (PyTorch)"]()),
+    ], weights=w_opt)
         
     selected_name = min(val_scores, key=lambda k: val_scores[k]["RMSE"])
     print(f"--> Modèle retenu sur la validation : {selected_name}")
@@ -245,7 +300,7 @@ def run():
     l_df["current_A"] = l_df[["zone1", "zone2", "zone3", "zone4", "zone5"]].sum(axis=1)
     
     w_laayoune = fetch_or_load_weather("laayoune", 27.1536, -13.2033, "2022-09-14", "2023-09-14")
-    laayoune_features = build_features(l_df, w_laayoune, target_col="current_A")
+    laayoune_features = build_features(l_df, w_laayoune, target_col="current_A", min_valid_value=50.0)
     train_and_evaluate_city(
         "laayoune",
         laayoune_features,

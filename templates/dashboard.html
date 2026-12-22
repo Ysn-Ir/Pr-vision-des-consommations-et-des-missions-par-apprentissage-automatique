@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Territoire Bas-Carbone Maroc — Plateforme de Prévision SOTA</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap');
+        body {
+            font-family: 'Instrument Sans', sans-serif;
+            background-color: #f8fafc;
+            color: #0f172a;
+        }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .bento {
+            background: #ffffff;
+            border: 1px solid #e2e8f0;
+            box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 20px rgba(15, 23, 42, 0.02);
+        }
+        .city-pill {
+            border: 1px solid #e2e8f0;
+            background: #ffffff;
+            color: #475569;
+        }
+        .city-pill.active {
+            background: #064e3b;
+            border-color: #064e3b;
+            color: #ffffff;
+            box-shadow: 0 4px 12px rgba(6, 78, 59, 0.22);
+        }
+        .top-tab {
+            color: #64748b;
+            border-bottom: 2px solid transparent;
+        }
+        .top-tab.active {
+            color: #4338ca;
+            border-bottom-color: #4338ca;
+            font-weight: 700;
+        }
+        .mode-btn.active {
+            background: #4338ca;
+            color: #ffffff;
+        }
+        .preset-btn.active {
+            background: #eef2ff;
+            border-color: #6366f1;
+            color: #3730a3;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <!-- TOP EDITORIAL HEADER -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-50">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div class="py-3.5 flex flex-wrap items-center justify-between gap-4">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-emerald-900 text-white flex items-center justify-center shadow-sm">
+                        <i class="fa-solid fa-bolt-lightning"></i>
+                    </div>
+                    <div>
+                        <div class="flex items-center gap-2">
+                            <h1 class="text-base sm:text-lg font-bold text-slate-900 tracking-tight">Observatoire Énergie &amp; Carbone</h1>
+                            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200">ENSA Fès</span>
+                        </div>
+                        <p class="text-xs text-slate-500">Prévision J+1 par Ensemble SOTA &amp; Transition Bas-Carbone</p>
+                    </div>
+                </div>
+
+                <!-- Territory Pills -->
+                <div class="flex flex-wrap items-center gap-1.5">
+                    <button onclick="selectCity('tetouan')" id="pill-tetouan" class="city-pill active px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Tétouan</button>
+                    <button onclick="selectCity('marrakech')" id="pill-marrakech" class="city-pill px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Marrakech</button>
+                    <button onclick="selectCity('laayoune')" id="pill-laayoune" class="city-pill px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Laâyoune</button>
+                    <button onclick="selectCity('fes')" id="pill-fes" class="city-pill px-3.5 py-1.5 rounded-full text-xs font-semibold transition">Fès–Meknès</button>
+                </div>
+
+                <a href="/docs" target="_blank" class="text-xs font-semibold px-3.5 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 transition flex items-center gap-1.5">
+                    <i class="fa-solid fa-terminal text-indigo-600"></i> API Swagger
+                </a>
+            </div>
+
+            <!-- Horizontal Tab Bar -->
+            <div class="flex items-center justify-between border-t border-slate-100 overflow-x-auto">
+                <nav class="flex space-x-6 text-xs font-medium">
+                    <button onclick="switchTab('forecast')" id="tab-forecast" class="top-tab active py-3 whitespace-nowrap flex items-center gap-1.5">
+                        <i class="fa-solid fa-chart-line"></i> Prévision &amp; Temps Réel
+                    </button>
+                    <button onclick="switchTab('benchmark')" id="tab-benchmark" class="top-tab py-3 whitespace-nowrap flex items-center gap-1.5">
+                        <i class="fa-solid fa-layer-group"></i> Benchmark &amp; Variables
+                    </button>
+                    <button onclick="switchTab('seasonal')" id="tab-seasonal" class="top-tab py-3 whitespace-nowrap flex items-center gap-1.5">
+                        <i class="fa-solid fa-calendar-days"></i> Stabilité Saisonnière
+                    </button>
+                    <button onclick="switchTab('soutenance')" id="tab-soutenance" class="top-tab py-3 whitespace-nowrap flex items-center gap-1.5">
+                        <i class="fa-solid fa-award"></i> Synthèse &amp; Soutenance
+                    </button>
+                </nav>
+                <div id="sourcePill" class="hidden sm:flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <i class="fa-solid fa-circle-check"></i> <span id="sourcePillText">Observé</span>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- MAIN BENTO WORKSPACE -->
+    <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+        <!-- ================================================================ -->
+        <!-- TAB 1: FORECAST & LIVE 2026                                      -->
+        <!-- ================================================================ -->
+        <section id="view-forecast" class="space-y-5">
+            <!-- Mode Toggle + Presets -->
+            <div class="bento rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+                <div class="flex items-center gap-2 bg-slate-100 p-1 rounded-xl">
+                    <button onclick="setForecastMode('historical')" id="modeHist" class="mode-btn active px-3.5 py-1.5 rounded-lg text-xs font-semibold transition">
+                        <i class="fa-solid fa-clock-rotate-left mr-1"></i> Validation Historique
+                    </button>
+                    <button onclick="setForecastMode('live')" id="modeLive" class="mode-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 hover:text-slate-900 transition">
+                        <i class="fa-solid fa-satellite-dish mr-1"></i> Temps Réel (Aujourd'hui)
+                    </button>
+                </div>
+                <div id="presetsContainer" class="flex flex-wrap gap-2"></div>
+            </div>
+
+            <!-- 4 Clean KPI Cards -->
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div class="bento rounded-2xl p-5">
+                    <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Énergie Journalière</p>
+                    <div class="flex items-baseline justify-between mt-2">
+                        <h3 class="text-2xl font-bold text-slate-900 mono" id="kpiEnergy">-</h3>
+                        <span id="kpiErrorBadge" class="mono text-xs font-semibold"></span>
+                    </div>
+                    <p class="text-xs text-slate-500 mt-2">Observé : <strong class="text-slate-800 mono" id="kpiObsEnergy">-</strong></p>
+                </div>
+
+                <div class="bento rounded-2xl p-5">
+                    <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Pointe Journalière</p>
+                    <h3 class="text-2xl font-bold text-indigo-700 mt-2 mono" id="kpiPeakLoad">-</h3>
+                    <p class="text-xs text-slate-500 mt-2">Heure de pointe : <strong class="text-slate-800 mono" id="kpiPeakHour">-</strong></p>
+                </div>
+
+                <div class="bento rounded-2xl p-5">
+                    <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Émissions Estimées</p>
+                    <h3 class="text-2xl font-bold text-emerald-700 mt-2 mono" id="kpiEmissions">-</h3>
+                    <p class="text-xs text-slate-500 mt-2" id="kpiEmissionsSub">-</p>
+                </div>
+
+                <div class="bento rounded-2xl p-5">
+                    <p class="text-[11px] font-semibold text-slate-500 uppercase tracking-wider">Modèle Actif</p>
+                    <h3 class="text-sm font-bold text-slate-900 mt-2 leading-snug" id="kpiModel">-</h3>
+                    <p class="text-xs text-emerald-700 font-semibold mt-2" id="kpiGain">-</p>
+                </div>
+            </div>
+
+            <!-- Main Chart + Simulator -->
+            <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div class="lg:col-span-2 space-y-5">
+                    <div class="bento rounded-2xl p-5 space-y-4">
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div>
+                                <div class="flex items-center gap-2">
+                                    <h3 class="text-base font-bold text-slate-900">Courbe de Charge Horaire</h3>
+                                    <span id="currentDateDisplay" class="mono text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-semibold">-</span>
+                                </div>
+                                <p class="text-xs text-slate-500 mt-0.5" id="chartSubtitle">Prévision J+1, observé réseau et intervalle à 90 %</p>
+                            </div>
+                            <div class="flex items-center gap-2">
+                                <button onclick="toggleTempOverlay()" id="btnTempToggle" class="px-3 py-1 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600 hover:bg-slate-100 transition">
+                                    <i class="fa-solid fa-temperature-half text-rose-500 mr-1"></i> Météo (°C)
+                                </button>
+                                <div id="zoneSwitchContainer" class="flex bg-slate-100 p-0.5 rounded-lg text-xs">
+                                    <button onclick="setZone('total')" id="btnZoneTotal" class="px-2.5 py-1 rounded-md font-semibold bg-white text-slate-900 shadow-sm">Total</button>
+                                    <button onclick="setZone('zone1')" id="btnZone1" class="px-2.5 py-1 rounded-md font-medium text-slate-500">Z1</button>
+                                    <button onclick="setZone('zone2')" id="btnZone2" class="px-2.5 py-1 rounded-md font-medium text-slate-500">Z2</button>
+                                    <button onclick="setZone('zone3')" id="btnZone3" class="px-2.5 py-1 rounded-md font-medium text-slate-500">Z3</button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="h-72 w-full"><canvas id="forecastChart"></canvas></div>
+                    </div>
+
+                    <div class="bento rounded-2xl p-5 space-y-3" id="residualsCard">
+                        <div class="flex items-center justify-between">
+                            <h3 class="text-xs font-bold text-slate-700 uppercase tracking-wider">Résidus Horaires (Prévision − Observé)</h3>
+                            <span class="mono text-xs text-slate-500" id="dailyMapeDisplay">MAPE : -</span>
+                        </div>
+                        <div class="h-32 w-full"><canvas id="residualsChart"></canvas></div>
+                    </div>
+                </div>
+
+                <!-- Right Control Panel -->
+                <div class="bento rounded-2xl p-5 space-y-5 h-fit">
+                    <h3 class="text-xs font-bold text-slate-900 uppercase tracking-wider border-b border-slate-100 pb-3 flex items-center gap-2">
+                        <i class="fa-solid fa-sliders text-indigo-600"></i> Simulateur What-If &amp; Carbone
+                    </h3>
+
+                    <div id="datePickerBox" class="space-y-1.5">
+                        <label class="text-xs font-semibold text-slate-700">Date d'évaluation :</label>
+                        <div class="flex gap-2">
+                            <input type="date" id="inputDate" onchange="updateForecast()" class="bg-slate-50 border border-slate-200 text-slate-900 rounded-xl px-3 py-2 text-xs w-full mono focus:outline-none focus:border-indigo-500">
+                            <button onclick="updateForecast()" class="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 rounded-xl text-xs font-semibold text-white transition"><i class="fa-solid fa-arrows-rotate"></i></button>
+                        </div>
+                    </div>
+
+                    <div id="climateSliderSection" class="space-y-2 pt-3 border-t border-slate-100">
+                        <div class="flex justify-between items-center text-xs">
+                            <label class="font-semibold text-slate-700">Anomalie Thermique (ΔT)</label>
+                            <span class="mono font-bold text-amber-600" id="deltaTempDisplay">0.0 °C</span>
+                        </div>
+                        <input type="range" id="sliderDeltaTemp" min="-5" max="5" step="0.5" value="0" oninput="onTempSliderChange(this.value)" class="w-full accent-amber-600 cursor-pointer">
+                        <div class="flex justify-between text-[10px] text-slate-400"><span>-5 °C</span><span>0 °C</span><span>+5 °C</span></div>
+                    </div>
+
+                    <div id="carbonSliderSection" class="space-y-2 pt-3 border-t border-slate-100">
+                        <div class="flex justify-between items-center text-xs">
+                            <label class="font-semibold text-slate-700">Intensité Carbone (kgCO₂/kWh)</label>
+                            <span class="mono font-bold text-emerald-700" id="factorDisplay">0.658</span>
+                        </div>
+                        <input type="range" id="sliderFactor" min="0.400" max="0.800" step="0.010" value="0.658" oninput="onFactorSliderChange(this.value)" class="w-full accent-emerald-700 cursor-pointer">
+                        <div class="flex justify-between text-[10px] text-slate-400"><span>0.400</span><span>0.658</span><span>0.720</span></div>
+                    </div>
+
+                    <div id="co2ScenariosBox" class="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-2 text-xs">
+                        <div class="flex justify-between font-semibold text-slate-700"><span>Scénarios AIE / Ember</span><span class="text-[10px] text-slate-400">tCO₂ / j</span></div>
+                        <div class="grid grid-cols-3 gap-2 text-center mono">
+                            <div class="bg-white p-2 rounded-lg border border-slate-200"><div class="text-[10px] text-slate-400">Bas</div><div class="text-emerald-700 font-bold" id="co2Bas">-</div></div>
+                            <div class="bg-white p-2 rounded-lg border border-indigo-200"><div class="text-[10px] text-slate-400">Central</div><div class="text-slate-900 font-bold" id="co2Central">-</div></div>
+                            <div class="bg-white p-2 rounded-lg border border-slate-200"><div class="text-[10px] text-slate-400">Haut</div><div class="text-amber-600 font-bold" id="co2Haut">-</div></div>
+                        </div>
+                    </div>
+
+                    <div id="transitionBox" class="bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl text-xs space-y-1">
+                        <div class="font-bold text-emerald-900"><i class="fa-solid fa-solar-panel mr-1"></i> Écrêtement Solaire (15 %)</div>
+                        <div class="mono font-bold text-emerald-700" id="solarSavingsText">-</div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- TAB 2: BENCHMARK & VARIABLES                                     -->
+        <!-- ================================================================ -->
+        <section id="view-benchmark" class="hidden space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div class="bento rounded-2xl p-5 space-y-3">
+                    <h3 class="text-base font-bold text-slate-900">Comparaison RMSE &amp; MAE (Essai Chronologique)</h3>
+                    <p class="text-xs text-slate-500" id="benchmarkSubtitle">-</p>
+                    <div class="h-72 w-full"><canvas id="benchmarkChart"></canvas></div>
+                </div>
+                <div class="bento rounded-2xl p-5 space-y-3">
+                    <h3 class="text-base font-bold text-slate-900">Importance des Variables (%)</h3>
+                    <p class="text-xs text-slate-500" id="importanceSubtitle">-</p>
+                    <div class="h-72 w-full"><canvas id="importanceChart"></canvas></div>
+                </div>
+            </div>
+
+            <div class="bento rounded-2xl p-5 space-y-3 overflow-x-auto">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-base font-bold text-slate-900">Tableau Comparatif des Modèles</h3>
+                    <span id="selectedModelBadge" class="text-xs px-3 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold">-</span>
+                </div>
+                <table class="w-full text-xs text-left">
+                    <thead class="text-slate-500 border-b border-slate-200 uppercase text-[10px]">
+                        <tr>
+                            <th class="py-2.5 pr-2">Modèle</th>
+                            <th class="py-2.5 px-2 text-right">MAE</th>
+                            <th class="py-2.5 px-2 text-right">RMSE</th>
+                            <th class="py-2.5 px-2 text-right">MAPE</th>
+                            <th class="py-2.5 px-2 text-right">Biais</th>
+                            <th class="py-2.5 px-2 text-right">Gain RMSE</th>
+                            <th class="py-2.5 pl-2 text-right">Fit (s)</th>
+                        </tr>
+                    </thead>
+                    <tbody id="benchmarkTableBody" class="divide-y divide-slate-100 mono"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- TAB 3: SEASONAL STABILITY                                        -->
+        <!-- ================================================================ -->
+        <section id="view-seasonal" class="hidden space-y-5">
+            <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                <div class="bento rounded-2xl p-5 space-y-3">
+                    <h3 class="text-base font-bold text-slate-900">Évolution Mensuelle &amp; Rupture Estivale</h3>
+                    <div class="h-72 w-full"><canvas id="monthlyChart"></canvas></div>
+                </div>
+                <div class="bento rounded-2xl p-5 space-y-3">
+                    <h3 class="text-base font-bold text-slate-900">Profil Horaire Type (Semaine vs Week-end)</h3>
+                    <div class="h-72 w-full"><canvas id="profileChart"></canvas></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ================================================================ -->
+        <!-- TAB 4: MULTI-CITIES & SOUTENANCE                                 -->
+        <!-- ================================================================ -->
+        <section id="view-soutenance" class="hidden space-y-5">
+            <div class="bento rounded-2xl p-5 space-y-4">
+                <h3 class="text-base font-bold text-slate-900">Synthèse Multi-Territoires (Observé vs Simulé ERA5)</h3>
+                <div id="territoriesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 text-xs"></div>
+            </div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <div class="bento rounded-2xl p-5 space-y-2 text-xs text-slate-600">
+                    <h4 class="text-sm font-bold text-slate-900">Protocole Anti-Fuite &amp; Ensemble SOTA</h4>
+                    <p>Chaque modèle est évalué chronologiquement (Train &rarr; Validation &rarr; Essai) avec des retards stricts &ge; 24 h. L'Ensemble SOTA combine Ridge, XGBoost Résiduel et HistGradientBoosting Résiduel avec optimisation convexe des poids sur validation uniquement.</p>
+                </div>
+                <div class="bento rounded-2xl p-5 space-y-2 text-xs text-slate-600">
+                    <h4 class="text-sm font-bold text-slate-900">Réponse à la Question de Soutenance</h4>
+                    <p>La complexité est justifiée par rapport à la référence naïve (+9,5 % à +42,6 % de gain RMSE). En régime stable (Marrakech), Ridge suffit ; en rupture thermique estivale (Tétouan), l'architecture résiduelle et l'Ensemble SOTA évitent l'effondrement des arbres.</p>
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <script>
+        let currentCity = 'tetouan', currentTab = 'forecast', forecastMode = 'historical';
+        let currentData = null, currentZone = 'total', currentDeltaTemp = 0.0, currentFactor = 0.658, showTemp = false, tempTimer = null;
+        let forecastChart = null, residualsChart = null, benchmarkChart = null, importanceChart = null, monthlyChart = null, profileChart = null;
+
+        const cityDates = {
+            tetouan: { default: "2017-11-15", min: "2017-01-08", max: "2017-12-30" },
+            marrakech: { default: "2023-11-15", min: "2023-01-16", max: "2024-01-08" },
+            laayoune: { default: "2023-07-15", min: "2022-09-22", max: "2023-09-14" },
+            fes: { default: "2023-11-15", min: "2023-01-08", max: "2023-12-31" }
+        };
+
+        function switchTab(tab) {
+            currentTab = tab;
+            ['forecast', 'benchmark', 'seasonal', 'soutenance'].forEach(t => {
+                document.getElementById(`view-${t}`).classList.toggle('hidden', t !== tab);
+                document.getElementById(`tab-${t}`).className = t === tab ? 'top-tab active py-3 whitespace-nowrap flex items-center gap-1.5' : 'top-tab py-3 whitespace-nowrap flex items-center gap-1.5';
+            });
+            if (tab === 'benchmark') loadBenchmark();
+            if (tab === 'seasonal') loadSeasonal();
+            if (tab === 'soutenance') loadTerritories();
+        }
+
+        function setForecastMode(mode) {
+            forecastMode = mode;
+            document.getElementById('modeHist').className = mode === 'historical' ? 'mode-btn active px-3.5 py-1.5 rounded-lg text-xs font-semibold transition' : 'mode-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 transition';
+            document.getElementById('modeLive').className = mode === 'live' ? 'mode-btn active px-3.5 py-1.5 rounded-lg text-xs font-semibold transition' : 'mode-btn px-3.5 py-1.5 rounded-lg text-xs font-semibold text-slate-600 transition';
+            document.getElementById('datePickerBox').classList.toggle('hidden', mode === 'live');
+            document.getElementById('presetsContainer').classList.toggle('hidden', mode === 'live');
+            document.getElementById('residualsCard').classList.toggle('hidden', mode === 'live');
+            updateForecast();
+        }
+
+        function selectCity(city) {
+            currentCity = city;
+            currentZone = 'total';
+            ['tetouan', 'marrakech', 'laayoune', 'fes'].forEach(c => {
+                document.getElementById(`pill-${c}`).className = c === city ? 'city-pill active px-3.5 py-1.5 rounded-full text-xs font-semibold transition' : 'city-pill px-3.5 py-1.5 rounded-full text-xs font-semibold transition';
+            });
+            document.getElementById('zoneSwitchContainer').classList.toggle('hidden', city !== 'tetouan');
+            const inp = document.getElementById('inputDate');
+            inp.min = cityDates[city].min; inp.max = cityDates[city].max; inp.value = cityDates[city].default;
+            loadPresets();
+            updateForecast();
+            if (currentTab === 'benchmark') loadBenchmark();
+            if (currentTab === 'seasonal') loadSeasonal();
+        }
+
+        async function loadPresets() {
+            const res = await fetch(`/api/presets?city=${currentCity}`);
+            const presets = await res.json();
+            const container = document.getElementById('presetsContainer');
+            container.innerHTML = '';
+            const activeDate = document.getElementById('inputDate').value;
+            presets.forEach(p => {
+                const btn = document.createElement('button');
+                btn.className = `preset-btn text-xs px-3 py-1 rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition ${p.date === activeDate ? 'active' : ''}`;
+                btn.textContent = p.label;
+                btn.title = p.desc || '';
+                btn.onclick = () => {
+                    document.getElementById('inputDate').value = p.date;
+                    container.querySelectorAll('.preset-btn').forEach(b => b.classList.remove('active'));
+                    btn.classList.add('active');
+                    updateForecast();
+                };
+                container.appendChild(btn);
+            });
+        }
+
+        async function updateForecast() {
+            const date = document.getElementById('inputDate').value;
+            const url = forecastMode === 'live'
+                ? `/api/forecast-live?city=${currentCity}&delta_temp=${currentDeltaTemp}&emission_factor=${currentFactor}`
+                : `/forecast?city=${currentCity}&date=${date}&delta_temp=${currentDeltaTemp}&emission_factor=${currentFactor}`;
+            const res = await fetch(url);
+            if (!res.ok) { const err = await res.json(); alert("Erreur : " + err.detail); return; }
+            currentData = await res.json();
+            document.getElementById('currentDateDisplay').textContent = forecastMode === 'live' ? `LIVE • ${currentData.date}` : `${currentCity.toUpperCase()} • ${currentData.date}`;
+            document.getElementById('chartSubtitle').textContent = forecastMode === 'live' ? `Météo temps réel : ${currentData.weather_source}` : 'Prévision J+1, observé réseau et intervalle à 90 %';
+            const pill = document.getElementById('sourcePill');
+            pill.className = currentData.is_simulated
+                ? 'hidden sm:flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200'
+                : 'hidden sm:flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200';
+            document.getElementById('sourcePillText').textContent = currentData.source_type;
+            renderKPIs(currentData);
+            renderForecastCharts(currentData);
+        }
+
+        function renderKPIs(d) {
+            const unit = d.unite, eUnit = d.energy_unit;
+            const totalVal = unit === 'kW' ? (d.total_prevu / 1000) : d.total_prevu;
+            document.getElementById('kpiEnergy').textContent = `${totalVal.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${eUnit}`;
+            const errBadge = document.getElementById('kpiErrorBadge');
+            if (d.total_observe !== null && d.total_observe !== undefined) {
+                const obsVal = unit === 'kW' ? (d.total_observe / 1000) : d.total_observe;
+                document.getElementById('kpiObsEnergy').textContent = `${obsVal.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${eUnit}`;
+                const rel = ((d.total_prevu - d.total_observe) / d.total_observe) * 100;
+                errBadge.textContent = `${rel >= 0 ? '+' : ''}${rel.toFixed(1)}%`;
+                errBadge.className = `mono text-xs font-semibold ${Math.abs(rel) <= 3 ? 'text-emerald-700' : 'text-amber-600'}`;
+            } else {
+                document.getElementById('kpiObsEnergy').textContent = "Live (non observé)";
+                errBadge.textContent = "";
+            }
+            let maxV = -1, maxH = 0;
+            d.prevision.forEach((v, h) => { if (v > maxV) { maxV = v; maxH = h; } });
+            document.getElementById('kpiPeakLoad').textContent = `${Math.round(maxV).toLocaleString('fr-FR')} ${unit}`;
+            document.getElementById('kpiPeakHour').textContent = `${maxH}h00`;
+            document.getElementById('kpiModel').textContent = d.modele;
+            document.getElementById('kpiGain').textContent = `-${d.gain_rmse_pct.toFixed(1)}% RMSE vs Naïve (${d.rmse_test} ${unit})`;
+            updateCarbonUI(d);
+        }
+
+        function updateCarbonUI(d) {
+            const hasEm = Boolean(d.emissions_estimees_tCO2);
+            ['carbonSliderSection', 'co2ScenariosBox', 'transitionBox'].forEach(id => document.getElementById(id).classList.toggle('hidden', !hasEm));
+            if (hasEm) {
+                const co2 = d.total_prevu * currentFactor / 1000.0;
+                document.getElementById('kpiEmissions').textContent = `${co2.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} tCO₂`;
+                document.getElementById('kpiEmissionsSub').textContent = `Facteur : ${currentFactor.toFixed(3)} kgCO₂/kWh`;
+                document.getElementById('co2Bas').textContent = d.emissions_estimees_tCO2.bas;
+                document.getElementById('co2Central').textContent = d.emissions_estimees_tCO2.central;
+                document.getElementById('co2Haut').textContent = d.emissions_estimees_tCO2.haut;
+                const solarMwh = (d.total_prevu / 1000 * 0.15).toFixed(1);
+                document.getElementById('solarSavingsText').textContent = `≈ -${solarMwh} MWh • -${(solarMwh * currentFactor).toFixed(1)} tCO₂ / jour`;
+            } else {
+                document.getElementById('kpiEmissions').textContent = "N/A";
+                document.getElementById('kpiEmissionsSub').textContent = `Mesure en ${d.unite} (courant 22 kV)`;
+            }
+        }
+
+        function renderForecastCharts(d) {
+            const hours = Array.from({length: 24}, (_, i) => `${i}h`), unit = d.unite;
+            let pred = d.prevision, low = d.prevision_lower_90, high = d.prevision_upper_90, obs = d.observe || [];
+            if (currentCity === 'tetouan' && d.zones && currentZone !== 'total') {
+                const sh = { zone1: 0.480, zone2: 0.313, zone3: 0.207 }[currentZone];
+                pred = d.zones[`${currentZone}_kw`];
+                low = d.prevision_lower_90.map(v => +(v * sh).toFixed(1));
+                high = d.prevision_upper_90.map(v => +(v * sh).toFixed(1));
+                obs = obs.map(v => +(v * sh).toFixed(1));
+            }
+            if (forecastChart) forecastChart.destroy();
+            const datasets = [
+                { label: `Prévision (${unit})`, data: pred, borderColor: '#4338ca', backgroundColor: '#4338ca', borderWidth: 2.5, tension: 0.3, pointRadius: 2, yAxisID: 'y' },
+                { label: 'Borne haute 90%', data: high, borderColor: 'transparent', backgroundColor: 'rgba(99, 102, 241, 0.10)', fill: '+1', pointRadius: 0, yAxisID: 'y' },
+                { label: 'Borne basse 90%', data: low, borderColor: 'transparent', backgroundColor: 'transparent', pointRadius: 0, yAxisID: 'y' }
+            ];
+            if (obs.length === 24) {
+                datasets.splice(1, 0, { label: `Observé (${unit})`, data: obs, borderColor: '#059669', borderWidth: 2, borderDash: [4, 4], tension: 0.3, pointRadius: 2, yAxisID: 'y' });
+            }
+            const scales = {
+                x: { grid: { color: '#f1f5f9' }, ticks: { color: '#64748b', font: { size: 10 } } },
+                y: { position: 'left', grid: { color: '#f1f5f9' }, ticks: { color: '#64748b', font: { size: 10 }, callback: v => (unit === 'kW' && v >= 1000) ? (v/1000).toFixed(0)+' MW' : v+' '+unit } }
+            };
+            if (showTemp && d.temperature_degC?.length) {
+                datasets.push({ label: 'Température (°C)', data: d.temperature_degC, borderColor: '#e11d48', borderWidth: 1.8, tension: 0.3, pointRadius: 1.5, yAxisID: 'y1' });
+                scales.y1 = { position: 'right', grid: { drawOnChartArea: false }, ticks: { color: '#e11d48', font: { size: 10 }, callback: v => `${v}°C` } };
+            }
+            forecastChart = new Chart(document.getElementById('forecastChart').getContext('2d'), {
+                type: 'line', data: { labels: hours, datasets },
+                options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false }, scales }
+            });
+
+            if (obs.length === 24) {
+                const resData = pred.map((p, i) => +(p - obs[i]).toFixed(1));
+                const mape = (obs.reduce((a, o, i) => a + (o > 0 ? Math.abs(pred[i]-o)/o : 0), 0) / 24 * 100).toFixed(2);
+                document.getElementById('dailyMapeDisplay').textContent = `MAPE : ${mape}%`;
+                if (residualsChart) residualsChart.destroy();
+                residualsChart = new Chart(document.getElementById('residualsChart').getContext('2d'), {
+                    type: 'bar',
+                    data: { labels: hours, datasets: [{ label: `Résidu (${unit})`, data: resData, backgroundColor: resData.map(v => v >= 0 ? 'rgba(67,56,202,0.55)' : 'rgba(225,29,72,0.55)'), borderRadius: 3 }] },
+                    options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } }, scales: { x: { grid: { display: false }, ticks: { color: '#64748b', font: { size: 9 } } }, y: { grid: { color: '#f1f5f9' }, ticks: { color: '#64748b', font: { size: 9 } } } } }
+                });
+            }
+        }
+
+        function toggleTempOverlay() { showTemp = !showTemp; if (currentData) renderForecastCharts(currentData); }
+        function setZone(z) {
+            currentZone = z;
+            ['total', 'zone1', 'zone2', 'zone3'].forEach(k => {
+                const el = document.getElementById(k === 'total' ? 'btnZoneTotal' : `btnZone${k.slice(-1)}`);
+                el.className = k === z ? 'px-2.5 py-1 rounded-md font-semibold bg-white text-slate-900 shadow-sm' : 'px-2.5 py-1 rounded-md font-medium text-slate-500';
+            });
+            if (currentData) renderForecastCharts(currentData);
+        }
+        function onTempSliderChange(val) {
+            currentDeltaTemp = parseFloat(val);
+            document.getElementById('deltaTempDisplay').textContent = (currentDeltaTemp > 0 ? '+' : '') + currentDeltaTemp.toFixed(1) + ' °C';
+            clearTimeout(tempTimer); tempTimer = setTimeout(() => updateForecast(), 140);
+        }
+        function onFactorSliderChange(val) {
+            currentFactor = parseFloat(val);
+            document.getElementById('factorDisplay').textContent = currentFactor.toFixed(3);
+            if (currentData) updateCarbonUI(currentData);
+        }
+
+        async function loadBenchmark() {
+            const [ovRes, impRes] = await Promise.all([fetch(`/api/overview?city=${currentCity}`), fetch(`/api/feature-importance?city=${currentCity}`)]);
+            const data = await ovRes.json(), imp = await impRes.json();
+            const metrics = data.test_metrics || {}, selected = data.selected_on_validation || '', unit = currentCity === 'laayoune' ? 'A' : 'kW';
+            document.getElementById('benchmarkSubtitle').textContent = `${currentCity.toUpperCase()} • Unité : ${unit}`;
+            document.getElementById('selectedModelBadge').textContent = `Retenu : ${selected}`;
+            document.getElementById('importanceSubtitle').textContent = `Modèle : ${imp.modele}`;
+            const tbody = document.getElementById('benchmarkTableBody'); tbody.innerHTML = '';
+            const labels = [], rmseVals = [], maeVals = [];
+            Object.entries(metrics).forEach(([name, m]) => {
+                const isSel = name === selected;
+                labels.push(name.replace(' sur écart à la veille', ' (Rés.)'));
+                rmseVals.push(+m.RMSE.toFixed(1)); maeVals.push(+m.MAE.toFixed(1));
+                const tr = document.createElement('tr');
+                tr.className = isSel ? 'bg-emerald-50/70 font-semibold text-slate-900' : 'text-slate-600';
+                tr.innerHTML = `<td class="py-2.5 pr-2 font-sans">${isSel ? '⭐ ' : ''}${name}</td><td class="py-2.5 px-2 text-right">${m.MAE.toFixed(1)}</td><td class="py-2.5 px-2 text-right">${m.RMSE.toFixed(1)}</td><td class="py-2.5 px-2 text-right">${(m['MAPE_%']??0).toFixed(2)}%</td><td class="py-2.5 px-2 text-right">${(m.biais??0).toFixed(1)}</td><td class="py-2.5 px-2 text-right text-emerald-700">+${(m['gain_RMSE_%']??0).toFixed(1)}%</td><td class="py-2.5 pl-2 text-right">${(m['entraînement_s']??0).toFixed(2)}s</td>`;
+                tbody.appendChild(tr);
+            });
+            if (benchmarkChart) benchmarkChart.destroy();
+            benchmarkChart = new Chart(document.getElementById('benchmarkChart').getContext('2d'), {
+                type: 'bar', data: { labels, datasets: [{ label: `RMSE (${unit})`, data: rmseVals, backgroundColor: '#4338ca', borderRadius: 4 }, { label: `MAE (${unit})`, data: maeVals, backgroundColor: '#059669', borderRadius: 4 }] },
+                options: { responsive: true, maintainAspectRatio: false }
+            });
+            if (importanceChart) importanceChart.destroy();
+            importanceChart = new Chart(document.getElementById('importanceChart').getContext('2d'), {
+                type: 'bar', data: { labels: imp.features, datasets: [{ label: 'Importance (%)', data: imp.importance_pct, backgroundColor: '#0d9488', borderRadius: 4 }] },
+                options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } } }
+            });
+        }
+
+        async function loadSeasonal() {
+            const s = await (await fetch(`/api/monthly-stats?city=${currentCity}`)).json(), unit = s.unite;
+            if (monthlyChart) monthlyChart.destroy();
+            const ds = [{ label: `Moyenne (${unit})`, data: s.monthly_mean, borderColor: '#4338ca', borderWidth: 2.5, tension: 0.3, yAxisID: 'y' }, { label: `Pointe (${unit})`, data: s.monthly_max, borderColor: '#d97706', borderWidth: 1.8, borderDash: [4,4], tension: 0.3, yAxisID: 'y' }];
+            const sc = { x: { grid: { color: '#f1f5f9' } }, y: { position: 'left', grid: { color: '#f1f5f9' } } };
+            if (s.monthly_temp?.length) { ds.push({ label: 'Temp. (°C)', data: s.monthly_temp, borderColor: '#e11d48', borderWidth: 2, tension: 0.3, yAxisID: 'y1' }); sc.y1 = { position: 'right', grid: { drawOnChartArea: false } }; }
+            monthlyChart = new Chart(document.getElementById('monthlyChart').getContext('2d'), { type: 'line', data: { labels: s.months, datasets: ds }, options: { responsive: true, maintainAspectRatio: false, scales: sc } });
+            if (profileChart) profileChart.destroy();
+            profileChart = new Chart(document.getElementById('profileChart').getContext('2d'), {
+                type: 'line', data: { labels: Array.from({length:24},(_,i)=>`${i}h`), datasets: [{ label: `Semaine (${unit})`, data: s.hourly_weekday, borderColor: '#059669', borderWidth: 2.5, tension: 0.3 }, { label: `Week-end (${unit})`, data: s.hourly_weekend, borderColor: '#6366f1', borderWidth: 2, borderDash: [4,4], tension: 0.3 }] },
+                options: { responsive: true, maintainAspectRatio: false }
+            });
+        }
+
+        async function loadTerritories() {
+            const health = await (await fetch('/health')).json(), grid = document.getElementById('territoriesGrid');
+            grid.innerHTML = '';
+            Object.entries(health.territoires_actifs || {}).forEach(([k, info]) => {
+                const div = document.createElement('div');
+                div.className = 'p-4 rounded-xl border border-slate-200 bg-slate-50 space-y-2';
+                div.innerHTML = `<div class="flex justify-between items-center"><h4 class="font-bold text-slate-900 text-sm">${info.nom}</h4><span class="text-[10px] font-semibold px-2 py-0.5 rounded-full ${info.is_simulated ? 'bg-amber-100 text-amber-800' : 'bg-emerald-100 text-emerald-800'}">${info.is_simulated ? 'Simulé ERA5' : 'Observé'}</span></div><div class="mono text-[11px] text-slate-600 space-y-1 pt-2 border-t border-slate-200"><div>Modèle : <strong class="text-slate-900">${info.modele}</strong></div><div>RMSE : <strong class="text-indigo-700">${info.rmse_test} ${info.unite}</strong></div><div>Gain : <strong class="text-emerald-700">+${info.gain_rmse_pct}%</strong></div></div>`;
+                grid.appendChild(div);
+            });
+        }
+
+        window.addEventListener('DOMContentLoaded', () => selectCity('tetouan'));
+    </script>
+</body>
+</html>
