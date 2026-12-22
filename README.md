@@ -13,8 +13,8 @@
 | **0** | **Repérage des données (Data scouting)** | Sources certifiées UCI (Amendis SCADA), Zenodo (Marrakech, Laâyoune) et Open-Meteo (ERA5). Qualité auditée (0 valeur manquante). |
 | **1** | **Cadrage & Charte de projet** | Diagnostic, question à résoudre, 6 objectifs mesurables (O1 à O6), exigences E1 à E6, distinction mesuré vs calculé. |
 | **2** | **Planification & Gestion** | Découpage WBS, calendrier Gantt & chemin critique, matrice RACI, budget CAPEX/OPEX, registre des 9 risques (R1 à R9). |
-| **3** | **Prototype & Modélisation** | Découpage chronologique anti-fuite (J+1), 2 références (Naïve & SARX), 4 modèles ML, benchmark multi-territoires, API & WebApp. |
-| **4** | **Revue critique & Soutenance** | Test bootstrap (2 000 tirages), analyse de stabilité (rupture estivale de juillet), réponse argumentée à la question de soutenance, backlog clôturé. |
+| **3** | **Prototype & Modélisation** | Découpage chronologique anti-fuite (J+1), 2 références (Naïve & SARX), 7 modèles ML/DL (`Ridge`, `RF`, `XGBoost`, `Residual`, `MLP`, `Deep GRU-Attention PyTorch`, `Ensemble SOTA`), API & WebApp. |
+| **4** | **Revue critique, MLOps & Soutenance** | Bootstrap (2 000 tirages), stabilité estivale, pipeline MLOps CT (`mlops_pipeline.py`), rapport détaillé PDF (`RAPPORT_COMPLET_PROJET04.pdf`). |
 
 ---
 
@@ -105,16 +105,20 @@ Temps d'équipe valorisé à un taux académique fictif de **100 MAD / heure** :
 
 ### 3.1 Évaluation sur la période d'essai de Tétouan (Novembre–Décembre 2017, 1 440 heures)
 
-| Modèle | MAE (kW) | RMSE (kW) | MAPE (%) | Biais (kW) | Gain RMSE vs Réf. Naïve | Gain RMSE vs Réf. SARX |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Référence Naïve (même heure J-1)** | 2 076.1 | 3 188.2 | 3.33 % | +55.1 | — | — |
-| **Référence forte SARX (AR 24/168 + Météo)** | 1 601.0 | 2 238.8 | 2.62 % | +149.3 | +29.8 % | — |
-| **Régression linéaire (Ridge / OLS)** | 1 558.3 | 2 099.9 | 2.54 % | +40.2 | +34.1 % | +6.2 % |
-| **Forêt aléatoire** | 1 621.7 | 2 342.0 | 2.56 % | +357.0 | +26.5 % | -4.6 % |
-| **XGBoost standard** | 1 502.6 | 2 091.0 | 2.39 % | +450.0 | +34.4 % | +6.6 % |
-| **XGBoost sur écart à la veille** ⭐ | **1 471.2** | **2 037.4** | **2.34 %** | +674.9 | **+36.1 %** | **+9.0 %** |
+| **Modèle** | **MAE (kW)** | **RMSE (kW)** | **MAPE (%)** | **Gain RMSE vs Naïve** |
+| :--- | :---: | :---: | :---: | :---: |
+| **Référence Naïve (même heure J-1)** | 2 076.1 | 3 188.2 | 3.33 % | — |
+| **Référence forte SARX (AR 24/168 + Météo)** | 1 601.0 | 2 238.8 | 2.62 % | +29.8 % |
+| **Forêt aléatoire** | 1 613.7 | 2 337.0 | 2.55 % | +26.7 % |
+| **Régression linéaire (Ridge)** | 1 581.4 | 2 095.0 | 2.57 % | +34.3 % |
+| **XGBoost (régularisé)** | 1 502.1 | 2 082.7 | 2.39 % | +34.7 % |
+| **Réseau de Neurones (MLP Résiduel)** | 1 551.4 | 2 052.6 | 2.47 % | +35.6 % |
+| **Deep GRU-Attention (PyTorch)** | 1 419.0 | 1 964.1 | 2.25 % | +38.4 % |
+| **HistGradientBoosting (Résiduel)** ⭐ *(retenu MAE val)* | 1 303.8 | 1 851.4 | 2.06 % | +41.9 % |
+| **XGBoost sur écart à la veille** | 1 293.0 | 1 830.4 | **2.05 %** | +42.6 % |
+| **Ensemble SOTA (Hybride)** 🏆 | **1 292.2** | **1 767.7** | 2.06 % | **+44.6 %** |
 
-⭐ *Modèle retenu sur la validation (RMSE de validation : 2 247 kW).*
+⭐ *Modèle retenu sur la validation (MAE) · 🏆 Meilleur score d'ensemble sur l'essai.*
 
 ### 3.2 Test de significativité statistique (Bootstrap sur 2 000 tirages journaliers)
 * **Ratio RMSE / Référence Naïve :** $0.64\ [0.53\ ;\ 0.77]$ &rarr; L'intervalle exclut strictement 1, le gain est hautement significatif.
@@ -148,12 +152,12 @@ Temps d'équipe valorisé à un taux académique fictif de **100 MAD / heure** :
 
 L'ensemble de l'architecture a été entraîné et validé sur d'autres territoires marocains avec leurs données réelles :
 
-| Territoire | Grandeur & Période d'évaluation | Modèle Retenu | RMSE | MAE | MAPE (%) | Gain RMSE vs Persistance |
+| Territoire | Grandeur & Période d'évaluation | Modèle Retenu (Validation) | RMSE | MAE | MAPE (%) | Gain RMSE vs Persistance |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: |
-| **Tétouan** | Charge urbaine (kW) &middot; Nov–Déc 2017 | **XGBoost sur écart** | **2 037.4 kW** | 1 471.2 kW | 2.34 % | **+36.1 %** |
-| **Marrakech** | Puissance active 22 kV (kW) &middot; Nov–Jan 2023 | **Régression Linéaire** | **142.2 kW** | 115.6 kW | 9.16 % | **+20.0 %** |
-| **Laâyoune** | Courant total 22 kV (A) &middot; Juil–Août 2023 | **Régression Linéaire** | **26.9 A** | 20.4 A | 3.97 % | **+11.4 %** |
-| **Fès–Meknès** | Charge urbaine (kW, ERA5) &middot; Nov–Déc 2023 | **Régression Linéaire** | **1 944.0 kW** | 1 496.0 kW | 2.05 % | **+70.6 %** |
+| **Tétouan** | Charge urbaine (kW) &middot; Nov–Déc 2017 | **HistGradientBoosting (Résiduel)** *(Ensemble SOTA : 1 767.7 kW)* | **1 851.4 kW** | 1 303.8 kW | 2.06 % | **+41.9 %** *(+44.6 %)* |
+| **Marrakech** | Puissance active 22 kV (kW) &middot; Nov–Jan 2023 | **Ensemble SOTA (Hybride)** *(Ridge : 141.6 kW)* | **147.0 kW** | 120.6 kW | 9.46 % | **+17.3 %** *(+20.4 %)* |
+| **Laâyoune** | Courant total 22 kV (A) &middot; Juil–Août 2023 | **Ensemble SOTA (Hybride)** *(post-nettoyage 0 A)* | **27.6 A** | 20.9 A | 4.06 % | **+9.2 %** *(+12.1 %)* |
+| **Fès–Meknès** *(simulé ERA5)* | Charge urbaine (kW, ERA5) &middot; Nov–Déc 2023 | **Réseau de Neurones (MLP Résiduel)** | **1 721.0 kW** | 1 337.0 kW | 1.79 % | **+73.9 %** |
 
 ### Enseignements de l'extension géographique
 * **Pointe diurne à Marrakech (15h00) vs nocturne à Tétouan (20h–21h) :** En climat semi-aride, la climatisation déplace la pointe en milieu d'après-midi.
@@ -201,16 +205,17 @@ uvicorn api:app --reload
 * **Dashboard Web interactif :** Ouvrez votre navigateur sur **`http://127.0.0.1:8000/`** (ou `/dashboard`).
 * **Documentation OpenAPI / Swagger :** Accessible sur **`http://127.0.0.1:8000/docs`**.
 
-#### Fonctionnalités de la WebApp :
-* **Sélecteur dynamique multi-villes :** Bascule instantanée entre **Tétouan (2017)**, **Marrakech (2023)**, **Laâyoune (2022-2024)** et **Fès–Meknès (2023)**.
-* **Graphique Chart.js dynamique :** Courbes observées, prévues et **ruban d'incertitude à 90 %** ($\pm 1.645 \times \text{RMSE}$).
-* **Simulateur météo "What-If" :** Curseur thermique ($\Delta T \in [-5^\circ\text{C}, +5^\circ\text{C}]$) recalculant instantanément la réponse de la climatisation et du chauffage.
-* **Calculateur d'émissions & Transition :** Curseur d'intensité carbone du mix et calcul du potentiel d'écrêtement solaire diurne en toiture.
+#### Fonctionnalités de la WebApp (`templates/dashboard.html`) & API (`api.py`) :
+* **Sélecteur dynamique multi-villes :** Bascule instantanée entre **Tétouan (2017)**, **Marrakech (2023)**, **Laâyoune (2022–2024)** et **Fès–Meknès (2023, simulé ERA5)**.
+* **Mode Validation Historique & Temps Réel (Aujourd'hui) :** Prévision live via `/api/forecast-live` utilisant la météo temps réel Open-Meteo.
+* **Graphiques interactifs :** Courbes observées/prévues, **ruban d'incertitude à 90 %**, température superposable, histogramme des résidus horaires, benchmark des modèles, importance des variables et saisonnalité mensuelle.
+* **Simulateur What-If & Carbone :** Anomalie thermique ($\Delta T \in [-5^\circ\text{C}, +5^\circ\text{C}]$) calibrée par territoire, intensité carbone et écrêtement solaire diurne (15 %).
+* **Cycle MLOps Continu (`mlops_pipeline.py`) :** Ingestion `/api/mlops/ingest`, détection de dérive `/api/mlops/status` et réentraînement Champion/Challenger `/api/mlops/retrain`.
 
-### 7.3 Réexécution des entraînements
-* **Notebook principal Tétouan :**
+### 7.3 Réexécution des entraînements et génération du rapport PDF
+* **Tétouan (modèles ML/DL + Ensemble SOTA) :**
   ```bash
-  jupyter nbconvert --to notebook --execute --inplace projet04_prevision_tetouan.ipynb
+  python train_tetouan.py
   ```
 * **Entraînement Marrakech & Laâyoune :**
   ```bash
@@ -219,6 +224,10 @@ uvicorn api:app --reload
 * **Modèle de Transfert Fès–Meknès :**
   ```bash
   python train_fes_transfer.py
+  ```
+* **Génération du rapport PDF complet (`RAPPORT_COMPLET_PROJET04.pdf`) :**
+  ```bash
+  python generate_pdf_report.py
   ```
 
 ---
