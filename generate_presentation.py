@@ -13,7 +13,7 @@ ROOT = Path(__file__).parent
 ART = ROOT / "artifacts"
 FIG_DIR = ART / "report_figures"
 TEMPLATE_PATH = ART / "template_minimal.pptx"
-OUT_PPTX = ROOT / "PRESENTATION_PROJET04_ENSA_FES_FR.pptx"
+OUT_PPTX = ROOT / "PRESENTATION_SOUTENANCE_PROJET04.pptx"
 
 C_DARK = RGBColor(0x1E, 0x29, 0x3B)
 C_ACCENT = RGBColor(0x1B, 0x43, 0x32)  # Deep forest green (from template family)
